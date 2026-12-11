@@ -230,12 +230,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Main Column */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Top Global Context Bar */}
-        <header className="sticky top-0 z-30 flex h-13 items-center justify-between gap-3 border-b border-border bg-card/85 px-5 backdrop-blur-sm">
-          <div className="flex flex-wrap items-center gap-2.5">
+        <header className="sticky top-0 z-30 flex min-h-13 flex-wrap items-center justify-between gap-2 border-b border-border bg-card/85 px-5 py-1.5 backdrop-blur-sm">
+          <div className="flex flex-wrap items-center gap-2">
             <div className="flex items-center gap-1.5">
               <FolderGit2 className="size-3.5 text-muted-foreground" />
               <Select value={projectKey} onValueChange={setProjectKey}>
-                <SelectTrigger className="w-52">
+                <SelectTrigger className="w-44">
                   <SelectValue placeholder="选择被测项目" />
                 </SelectTrigger>
                 <SelectContent>
