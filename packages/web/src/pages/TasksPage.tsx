@@ -25,7 +25,7 @@ import {
   type ProjectDecisionDTO,
   type TaskOwnerType,
   type TaskStatus,
-} from '@testlens/shared';
+} from '@vibelens/shared';
 import { useWorkspace } from '@/context/WorkspaceContext';
 import { api } from '@/lib/api';
 import { cn, formatDateTime } from '@/lib/utils';

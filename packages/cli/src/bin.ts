@@ -7,11 +7,11 @@ import { Command } from 'commander';
 import pc from 'picocolors';
 import {
   SKILL_TARGETS,
-  TESTLENS_SKILL_MD,
+  VIBELENS_SKILL_MD,
   renderCursorRuleMdc,
   renderPromptTemplate,
   type PromptTemplateItem,
-} from '@testlens/agent-skill';
+} from '@vibelens/agent-skill';
 import {
   formatMethodologyPromptSection,
   type DevTaskDTO,
@@ -24,9 +24,9 @@ import {
   type TestRunDTO,
   type UpsertDevTaskInput,
   type UpsertTestCaseInput,
-} from '@testlens/shared';
+} from '@vibelens/shared';
 import { resolveConnection, writeLocalConfig } from './config.js';
-import { TestlensClient } from './client.js';
+import { VibelensClient } from './client.js';
 import { parseReportFile, type SupportedFramework } from './adapters/index.js';
 import {
   disableAutoSync,
@@ -69,7 +69,7 @@ function outputData(data: unknown, asJson: boolean, humanPrinter?: () => void) {
 function requireProjectKey(projectKey: string): string {
   if (!projectKey) {
     throw new Error(
-      '未指定项目 Key。请传入 --project <key> 或先在项目根目录运行 "testlens init --project <key> --name <name>"。',
+      '未指定项目 Key。请传入 --project <key> 或先在项目根目录运行 "vibelens init --project <key> --name <name>"。',
     );
   }
   return projectKey;
@@ -77,26 +77,26 @@ function requireProjectKey(projectKey: string): string {
 
 const program = new Command();
 program
-  .name('testlens')
-  .description('TestLens AI — 本地 AI 驱动测试可视化平台 CLI（供本地 AI 编程工具调用）')
-  .version('1.0.0', '--cli-version', '显示 TestLens CLI 版本')
-  .option('-u, --url <url>', '本地 TestLens 服务地址 (默认 http://127.0.0.1:4310)')
-  .option('-p, --project <key>', '目标项目 Key (默认读取 .testlens.json)');
+  .name('vibelens')
+  .description('VibeLens — 本地 AI 驱动测试可视化平台 CLI（供本地 AI 编程工具调用）')
+  .version('1.0.0', '--cli-version', '显示 VibeLens CLI 版本')
+  .option('-u, --url <url>', '本地 VibeLens 服务地址 (默认 http://127.0.0.1:4310)')
+  .option('-p, --project <key>', '目标项目 Key (默认读取 .vibelens.json)');
 
 function getCtx() {
   const opts = program.opts<{ url?: string; project?: string }>();
   const conn = resolveConnection(opts);
   return {
     ...conn,
-    client: new TestlensClient(conn.serverUrl),
+    client: new VibelensClient(conn.serverUrl),
   };
 }
 
 // ==================== server ====================
-const serverCmd = program.command('server').description('管理本地 TestLens 服务');
+const serverCmd = program.command('server').description('管理本地 VibeLens 服务');
 serverCmd
   .command('start')
-  .description('启动本地单进程 TestLens 服务（API + SSE + Web UI）')
+  .description('启动本地单进程 VibeLens 服务（API + SSE + Web UI）')
   .option('--port <port>', '监听端口', '4310')
   .option('--host <host>', '监听地址', '127.0.0.1')
   .option('--no-seed', '空数据库时不自动导入 Demo 数据')
@@ -110,9 +110,9 @@ serverCmd
       stdio: 'inherit',
       env: {
         ...process.env,
-        TESTLENS_PORT: opts.port,
-        TESTLENS_HOST: opts.host,
-        TESTLENS_AUTO_SEED: opts.seed ? 'true' : 'false',
+        VIBELENS_PORT: opts.port,
+        VIBELENS_HOST: opts.host,
+        VIBELENS_AUTO_SEED: opts.seed ? 'true' : 'false',
       },
     });
     child.on('exit', (code) => process.exit(code ?? 0));
@@ -121,7 +121,7 @@ serverCmd
 // ==================== init ====================
 program
   .command('init')
-  .description('在当前代码仓库生成 .testlens.json 并在本地服务注册项目')
+  .description('在当前代码仓库生成 .vibelens.json 并在本地服务注册项目')
   .requiredOption('--project <key>', '项目唯一 Key')
   .requiredOption('--name <name>', '项目名称')
   .option('--version-name <ver>', '默认活跃版本', 'v1.0.0')
@@ -169,7 +169,7 @@ program
 // ==================== status ====================
 program
   .command('status')
-  .description('检查本地 TestLens 服务状态、当前绑定项目及活跃版本')
+  .description('检查本地 VibeLens 服务状态、当前绑定项目及活跃版本')
   .option('--json', 'JSON 输出', false)
   .action(async (opts: { json: boolean }) => {
     const ctx = getCtx();
@@ -195,9 +195,52 @@ program
       versions,
     };
     outputData(payload, opts.json, () => {
-      console.log(pc.green('✓ TestLens 本地服务在线:'), ctx.serverUrl);
-      console.log('  当前项目:', ctx.projectKey || '(未绑定，可运行 testlens init)');
+      console.log(pc.green('✓ VibeLens 本地服务在线:'), ctx.serverUrl);
+      console.log('  当前项目:', ctx.projectKey || '(未绑定，可运行 vibelens init)');
       console.log('  版本数量:', versions.length);
+    });
+  });
+
+// ==================== project ====================
+const projectCmd = program.command('project').description('项目管理（查看列表、删除项目）');
+
+projectCmd
+  .command('list')
+  .description('查看本地 VibeLens 已注册的全部项目')
+  .option('--json', 'JSON 输出', false)
+  .action(async (opts: { json: boolean }) => {
+    const ctx = getCtx();
+    const data = await ctx.client.get<{
+      items: Array<{ key: string; name: string; repoPath: string; defaultBranch: string }>;
+    }>('/api/v1/projects');
+    outputData(data, opts.json, () => {
+      if (data.items.length === 0) {
+        console.log(pc.dim('当前尚无项目。'));
+        return;
+      }
+      for (const p of data.items) {
+        console.log(`${pc.cyan(p.key)} — ${pc.bold(p.name)} (${p.defaultBranch})`);
+      }
+    });
+  });
+
+projectCmd
+  .command('delete <projectKey>')
+  .description('永久删除指定项目及其全部版本、任务、决策、用例与测试记录')
+  .option('--yes', '跳过二次确认直接删除', false)
+  .option('--json', 'JSON 输出', false)
+  .action(async (projectKey: string, opts: { yes: boolean; json: boolean }) => {
+    const ctx = getCtx();
+    if (!opts.yes) {
+      throw new Error(
+        `删除项目 "${projectKey}" 不可恢复，请显式传入 --yes 确认（例如：vibelens project delete ${projectKey} --yes）`,
+      );
+    }
+    const res = await ctx.client.delete<{ ok: boolean }>(
+      `/api/v1/projects/${encodeURIComponent(projectKey)}`,
+    );
+    outputData({ ...res, deletedProjectKey: projectKey }, opts.json, () => {
+      console.log(pc.green(`✓ 已永久删除项目 ${projectKey}`));
     });
   });
 
@@ -971,7 +1014,7 @@ autoCmd
           `  4. Claude Code 原生 Hooks: ${res.claudeHookPath ? pc.green(res.claudeHookPath) : pc.yellow('已跳过')}`,
         );
         console.log(
-          pc.dim('\n  提示：可选在终端运行 `testlens watch` 实时监听测试报告变更并秒级上报看板。'),
+          pc.dim('\n  提示：可选在终端运行 `vibelens watch` 实时监听测试报告变更并秒级上报看板。'),
         );
       });
     },
@@ -979,7 +1022,7 @@ autoCmd
 
 autoCmd
   .command('disable')
-  .description('安全移除由 testlens 注入的自动同步块与钩子（保留你原有的规则与脚本）')
+  .description('安全移除由 vibelens 注入的自动同步块与钩子（保留你原有的规则与脚本）')
   .option('--dir <directory>', '目标项目目录', process.cwd())
   .option('--json', 'JSON 输出', false)
   .action((opts: { dir: string; json: boolean }) => {
@@ -1054,7 +1097,7 @@ program
 
       outputData(res, opts.json, () => {
         if (res.offline) {
-          console.log(pc.yellow('! 本地 TestLens 服务未启动，本次同步已跳过'));
+          console.log(pc.yellow('! 本地 VibeLens 服务未启动，本次同步已跳过'));
           return;
         }
         if (res.syncedCommit) {
@@ -1140,7 +1183,7 @@ program
   });
 
 // ==================== skill & prompt ====================
-const skillCmd = program.command('skill').description('安装面向本地 AI 编程工具的 TestLens Skill');
+const skillCmd = program.command('skill').description('安装面向本地 AI 编程工具的 VibeLens Skill');
 skillCmd
   .command('install')
   .option('--target <target>', '目标工具: agents | claude | codex | cursor | all', 'agents')
@@ -1160,7 +1203,7 @@ skillCmd
     for (const t of targets) {
       const dest = path.resolve(opts.dir, t.relativePath);
       fs.mkdirSync(path.dirname(dest), { recursive: true });
-      const content = t.id === 'cursor' ? renderCursorRuleMdc() : TESTLENS_SKILL_MD;
+      const content = t.id === 'cursor' ? renderCursorRuleMdc() : VIBELENS_SKILL_MD;
       fs.writeFileSync(dest, content, 'utf-8');
       installed.push({ target: t.id, path: dest });
     }

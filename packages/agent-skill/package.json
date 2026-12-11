@@ -1,5 +1,5 @@
 {
-  "name": "@testlens/agent-skill",
+  "name": "@vibelens/agent-skill",
   "version": "1.0.0",
   "type": "module",
   "main": "./dist/index.js",

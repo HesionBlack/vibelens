@@ -1,4 +1,4 @@
-# VibeLens / TestLens AI — VibeCoding 全生命周期研发与测试可视化中枢
+# VibeLens — VibeCoding 全生命周期研发与测试可视化中枢
 
 面向 **AI 驱动研发（VibeCoding / Claude Code / Cursor / Codex / Antigravity）** 的**本地优先（Local-First）全生命周期追踪与测试可视化平台**。
 
@@ -27,7 +27,7 @@
 
 ### 4. 零外部依赖本地优先架构
 - **技术栈**：React 19 + TypeScript + Tailwind CSS v4 + shadcn/ui + Radix UI + TanStack Table + Apache ECharts + Fastify + Node.js 原生 `node:sqlite`（WAL 模式）+ SSE 实时同步。
-- **单进程单端口**：`http://127.0.0.1:4310` 统一托管 REST API、SSE 与 Web UI，本地数据存放在 `~/.testlens/`。
+- **单进程单端口**：`http://127.0.0.1:4310` 统一托管 REST API、SSE 与 Web UI，本地数据存放在 `~/.vibelens/`。
 
 ---
 
@@ -57,34 +57,34 @@ pnpm dev
 
 ```bash
 # 1. 全局链接 CLI（可选，也可直接运行 node packages/cli/dist/bin.js）
-pnpm --filter @testlens/cli link --global
+pnpm --filter @vibelens/cli link --global
 
 # 2. 在被测项目根目录初始化本地绑定
-testlens init --project my-app --name "我的 VibeCoding 项目"
+vibelens init --project my-app --name "我的 VibeCoding 项目"
 
 # 3. 一键开启免提示词全自动同步（Always-On 规则 + Cursor alwaysApply + Git Hook + Claude Code Hooks）
-testlens auto enable
+vibelens auto enable
 
 # 可选：启动后台报告监听守护（测试一跑完秒级自动上报）
-testlens watch --version v1.0.0
+vibelens watch --version v1.0.0
 
 # 4. 查看全生命周期状态与待拍板决策
-testlens lifecycle status --version v1.0.0 --json
-testlens decision list --version v1.0.0 --status pending --json
+vibelens lifecycle status --version v1.0.0 --json
+vibelens decision list --version v1.0.0 --status pending --json
 
 # 5. 同步任务看板与里程碑
-testlens task upsert --file .testlens-tasks.json --version v1.0.0 --json
-testlens note add --stage coding --title "完成核心模块联调" --json
+vibelens task upsert --file .vibelens-tasks.json --version v1.0.0 --json
+vibelens note add --stage coding --title "完成核心模块联调" --json
 
 # 6. 测试方法论覆盖体检、测试结果上报与质量门禁
-testlens case coverage --version v1.0.0 --json
-testlens ingest --framework playwright --report ./playwright-report.json --version v1.0.0 --json
-testlens fix-packet --version v1.0.0 --format json
-testlens gate check --version v1.0.0 --json
+vibelens case coverage --version v1.0.0 --json
+vibelens ingest --framework playwright --report ./playwright-report.json --version v1.0.0 --json
+vibelens fix-packet --version v1.0.0 --format json
+vibelens gate check --version v1.0.0 --json
 ```
 
 ## 文档
 
 - 产品需求文档：[docs/PRD.md](./docs/PRD.md)
 - 技术架构与开发计划：[docs/DEVELOPMENT_PLAN.md](./docs/DEVELOPMENT_PLAN.md)
-- 内置 Agent Skill：[SKILL.md](./.agents/skills/testlens/SKILL.md)
+- 内置 Agent Skill：[SKILL.md](./.agents/skills/vibelens/SKILL.md)

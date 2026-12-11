@@ -11,7 +11,7 @@ import {
   type ScopeRole,
   type TaskStatus,
   type TriageStatus,
-} from '@testlens/shared';
+} from '@vibelens/shared';
 
 export function ResultStatusBadge({
   status,

@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ProjectDTO, ReleaseVersionDTO } from '@testlens/shared';
+import type { ProjectDTO, ReleaseVersionDTO } from '@vibelens/shared';
 import { api } from '@/lib/api';
 
 interface WorkspaceContextValue {
@@ -23,20 +23,20 @@ const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const qc = useQueryClient();
   const [projectKey, setProjectKeyState] = useState<string>(
-    () => localStorage.getItem('testlens.projectKey') || '',
+    () => localStorage.getItem('vibelens.projectKey') || '',
   );
   const [versionName, setVersionNameState] = useState<string>(
-    () => localStorage.getItem('testlens.versionName') || '',
+    () => localStorage.getItem('vibelens.versionName') || '',
   );
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
-    const saved = localStorage.getItem('testlens.theme');
+    const saved = localStorage.getItem('vibelens.theme');
     return saved === 'dark' ? 'dark' : 'light';
   });
   const [sseConnected, setSseConnected] = useState(false);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
-    localStorage.setItem('testlens.theme', theme);
+    localStorage.setItem('vibelens.theme', theme);
   }, [theme]);
 
   // Live SSE sync with local server
@@ -74,18 +74,18 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     if (projects.length === 0) {
       if (projectKey) {
         setProjectKeyState('');
-        localStorage.removeItem('testlens.projectKey');
+        localStorage.removeItem('vibelens.projectKey');
       }
       if (versionName) {
         setVersionNameState('');
-        localStorage.removeItem('testlens.versionName');
+        localStorage.removeItem('vibelens.versionName');
       }
       return;
     }
     if (!projects.some((p) => p.key === projectKey)) {
       const next = projects[0].key;
       setProjectKeyState(next);
-      localStorage.setItem('testlens.projectKey', next);
+      localStorage.setItem('vibelens.projectKey', next);
     }
   }, [projects, projectKey, versionName, loadingProjects]);
 
@@ -102,7 +102,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     if (!projectExists || versions.length === 0) {
       if (versionName) {
         setVersionNameState('');
-        localStorage.removeItem('testlens.versionName');
+        localStorage.removeItem('vibelens.versionName');
       }
       return;
     }
@@ -111,19 +111,19 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         [...versions].reverse().find((v) => v.status === 'testing') ??
         versions[versions.length - 1];
       setVersionNameState(preferred.versionName);
-      localStorage.setItem('testlens.versionName', preferred.versionName);
+      localStorage.setItem('vibelens.versionName', preferred.versionName);
     }
   }, [versions, versionName, loadingVersions, projectExists]);
 
   const setProjectKey = (key: string) => {
     setProjectKeyState(key);
-    localStorage.setItem('testlens.projectKey', key);
+    localStorage.setItem('vibelens.projectKey', key);
     setVersionNameState('');
   };
 
   const setVersionName = (ver: string) => {
     setVersionNameState(ver);
-    localStorage.setItem('testlens.versionName', ver);
+    localStorage.setItem('vibelens.versionName', ver);
   };
 
   const value = useMemo<WorkspaceContextValue>(

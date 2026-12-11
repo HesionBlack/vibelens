@@ -10,7 +10,7 @@ import {
   Sparkles,
   Terminal,
 } from 'lucide-react';
-import type { TriageStatus } from '@testlens/shared';
+import type { TriageStatus } from '@vibelens/shared';
 import { useWorkspace } from '@/context/WorkspaceContext';
 import { api } from '@/lib/api';
 import { cn, copyText, formatDateTime } from '@/lib/utils';
@@ -113,7 +113,7 @@ export function TriagePage() {
         </div>
         {versionName && (
           <code className="rounded-md border border-border bg-card px-3 py-1.5 font-mono text-[11px] text-muted-foreground">
-            testlens fix-packet --version {versionName} --format json
+            vibelens fix-packet --version {versionName} --format json
           </code>
         )}
       </div>
@@ -128,7 +128,7 @@ export function TriagePage() {
               当前版本 {versionName} 所有失败项已清空！
             </div>
             <p className="mt-1 text-xs text-muted-foreground">
-              可在终端运行 <code className="font-mono">testlens gate check --version {versionName}</code> 确认发布门禁。
+              可在终端运行 <code className="font-mono">vibelens gate check --version {versionName}</code> 确认发布门禁。
             </p>
           </CardContent>
         </Card>
@@ -191,7 +191,7 @@ export function TriagePage() {
                           onClick={() =>
                             handleCopy(
                               'cli',
-                              `testlens fix-packet --version ${versionName} --cluster ${activeCluster.errorSignature} --format json`,
+                              `vibelens fix-packet --version ${versionName} --cluster ${activeCluster.errorSignature} --format json`,
                             )
                           }
                         >
@@ -312,7 +312,7 @@ export function TriagePage() {
               <CardContent className="space-y-2">
                 {fixAttempts.length === 0 ? (
                   <div className="py-6 text-center text-xs text-muted-foreground">
-                    暂无 AI 修复记录，AI 完成修复后通过 <code className="font-mono">testlens fix record</code> 自动上报。
+                    暂无 AI 修复记录，AI 完成修复后通过 <code className="font-mono">vibelens fix record</code> 自动上报。
                   </div>
                 ) : (
                   fixAttempts.map((fa) => (

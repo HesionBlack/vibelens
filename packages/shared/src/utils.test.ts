@@ -9,7 +9,7 @@ import {
 } from './utils.js';
 import { AutoReviewPolicySchema, MethodologyPolicySchema } from './schemas.js';
 
-describe('@testlens/shared utils', () => {
+describe('@vibelens/shared utils', () => {
   it('computes identical error signatures regardless of UUID/timestamp/port noise', () => {
     const sig1 = computeErrorSignature(
       'POST http://localhost:3001/api/orders failed at 2026-12-09T10:11:12Z for 123e4567-e89b-12d3-a456-426614174000 in 45ms',
@@ -73,10 +73,10 @@ describe('@testlens/shared utils', () => {
       suspectedCategory: 'code_bug',
       cases: [],
       previousFixAttempts: [],
-      recommendedCliFlow: ['testlens gate check --version v1.2.0 --json'],
+      recommendedCliFlow: ['vibelens gate check --version v1.2.0 --json'],
     });
     expect(md).toContain('DO NOT weaken assertions');
-    expect(md).toContain('testlens gate check');
+    expect(md).toContain('vibelens gate check');
   });
 
   it('evaluates tiered auto-review policy and detects vague assertions & downgrade', () => {

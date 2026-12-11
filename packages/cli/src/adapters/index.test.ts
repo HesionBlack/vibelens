@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { describe, it, expect, afterEach } from 'vitest';
 import { parseReportFile } from './index.js';
 
-describe('@testlens/cli report adapters', () => {
+describe('@vibelens/cli report adapters', () => {
   const dirs: string[] = [];
 
   afterEach(() => {
@@ -14,7 +14,7 @@ describe('@testlens/cli report adapters', () => {
   });
 
   it('parses Vitest JSON, Playwright JSON (with screenshot attachment), and JUnit XML', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'testlens-cli-'));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vibelens-cli-'));
     dirs.push(dir);
 
     // 1. Vitest JSON

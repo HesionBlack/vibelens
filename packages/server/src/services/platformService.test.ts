@@ -14,7 +14,7 @@ describe('PlatformService multi-version & AI fix loop', () => {
   let closeDb: () => void;
 
   beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'testlens-test-'));
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vibelens-test-'));
     const db = openDatabase(path.join(tmpDir, 'test.db'));
     closeDb = () => db.close();
     const storage = new ArtifactStorage(path.join(tmpDir, 'artifacts'));

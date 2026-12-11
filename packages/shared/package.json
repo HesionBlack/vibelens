@@ -1,5 +1,5 @@
 {
-  "name": "@testlens/shared",
+  "name": "@vibelens/shared",
   "version": "1.0.0",
   "type": "module",
   "main": "./dist/index.js",

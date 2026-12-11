@@ -1,19 +1,19 @@
 {
-  "name": "testlens-monorepo",
+  "name": "vibelens-monorepo",
   "version": "1.0.0",
   "private": true,
-  "description": "TestLens AI - Local-first AI-driven testing visualization platform with multi-version tracking and CLI/Skill integration",
+  "description": "VibeLens - Local-first VibeCoding full-lifecycle tracking & AI testing visualization platform",
   "packageManager": "pnpm@10.19.0",
   "engines": {
     "node": ">=22.5.0"
   },
   "scripts": {
-    "dev": "pnpm --parallel --filter @testlens/server --filter @testlens/web dev",
-    "dev:server": "pnpm --filter @testlens/server dev",
-    "dev:web": "pnpm --filter @testlens/web dev",
-    "build": "pnpm --filter @testlens/shared build && pnpm --filter @testlens/agent-skill build && pnpm --filter @testlens/web build && pnpm --filter @testlens/server build && pnpm --filter @testlens/cli build",
+    "dev": "pnpm --parallel --filter @vibelens/server --filter @vibelens/web dev",
+    "dev:server": "pnpm --filter @vibelens/server dev",
+    "dev:web": "pnpm --filter @vibelens/web dev",
+    "build": "pnpm --filter @vibelens/shared build && pnpm --filter @vibelens/agent-skill build && pnpm --filter @vibelens/web build && pnpm --filter @vibelens/server build && pnpm --filter @vibelens/cli build",
     "start": "node packages/server/dist/index.js",
-    "seed": "pnpm --filter @testlens/server seed",
+    "seed": "pnpm --filter @vibelens/server seed",
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck",
     "cli": "node packages/cli/dist/bin.js"

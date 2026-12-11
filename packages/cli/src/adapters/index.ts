@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { XMLParser } from 'fast-xml-parser';
-import type { IngestResultItem, ResultStatus } from '@testlens/shared';
+import type { IngestResultItem, ResultStatus } from '@vibelens/shared';
 
 export type SupportedFramework = 'playwright' | 'vitest' | 'junit' | 'generic';
 

@@ -37,7 +37,7 @@ import {
   type ReviewStatus,
   type ScopeRole,
   type TestCaseDTO,
-} from '@testlens/shared';
+} from '@vibelens/shared';
 import { useWorkspace } from '@/context/WorkspaceContext';
 import { api } from '@/lib/api';
 import { cn, formatDateTime, formatDuration } from '@/lib/utils';
@@ -812,7 +812,7 @@ export function CasesPage() {
                 <p className="text-xs text-muted-foreground">
                   {moduleSearch.trim()
                     ? '请尝试其他关键词或清空搜索条件。'
-                    : '可以先新建功能模块，或让 AI 编程工具通过 testlens case upsert 自动创建模块与用例。'}
+                    : '可以先新建功能模块，或让 AI 编程工具通过 vibelens case upsert 自动创建模块与用例。'}
                 </p>
                 {!moduleSearch.trim() && (
                   <Button size="sm" onClick={() => setCreateFeatureOpen(true)}>

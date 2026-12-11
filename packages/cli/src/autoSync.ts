@@ -6,17 +6,17 @@ import {
   ALWAYS_ON_BLOCK_END,
   ALWAYS_ON_BLOCK_START,
   SKILL_TARGETS,
-  TESTLENS_SKILL_MD,
+  VIBELENS_SKILL_MD,
   renderAlwaysOnAgentRules,
   renderCursorRuleMdc,
-} from '@testlens/agent-skill';
-import type { LifecycleStageId } from '@testlens/shared';
+} from '@vibelens/agent-skill';
+import type { LifecycleStageId } from '@vibelens/shared';
 import type { LocalReportPathConfig } from './config.js';
-import type { TestlensClient } from './client.js';
+import type { VibelensClient } from './client.js';
 import { parseReportFile, type SupportedFramework } from './adapters/index.js';
 
-const GIT_HOOK_START = '# >>> TESTLENS AUTO-SYNC START >>>';
-const GIT_HOOK_END = '# <<< TESTLENS AUTO-SYNC END <<<';
+const GIT_HOOK_START = '# >>> VIBELENS AUTO-SYNC START >>>';
+const GIT_HOOK_END = '# <<< VIBELENS AUTO-SYNC END <<<';
 
 const DEFAULT_REPORT_CANDIDATES: Array<{ framework: SupportedFramework; relativePath: string }> = [
   { framework: 'playwright', relativePath: 'playwright-report.json' },
@@ -30,9 +30,9 @@ const DEFAULT_REPORT_CANDIDATES: Array<{ framework: SupportedFramework; relative
   { framework: 'junit', relativePath: 'test-results/junit.xml' },
   { framework: 'junit', relativePath: 'pytest-junit.xml' },
   { framework: 'junit', relativePath: 'reports/junit.xml' },
-  { framework: 'generic', relativePath: 'testlens-results.json' },
-  { framework: 'generic', relativePath: '.testlens-results.json' },
-  { framework: 'generic', relativePath: 'test-results/testlens-results.json' },
+  { framework: 'generic', relativePath: 'vibelens-results.json' },
+  { framework: 'generic', relativePath: '.vibelens-results.json' },
+  { framework: 'generic', relativePath: 'test-results/vibelens-results.json' },
 ];
 
 export interface SyncState {
@@ -41,7 +41,7 @@ export interface SyncState {
 }
 
 function getSyncStatePath(projectKey: string): string {
-  const dir = path.join(os.homedir(), '.testlens');
+  const dir = path.join(os.homedir(), '.vibelens');
   fs.mkdirSync(dir, { recursive: true });
   const safeKey = projectKey.replace(/[^a-zA-Z0-9_-]/g, '_');
   return path.join(dir, `sync-state-${safeKey}.json`);
@@ -119,7 +119,7 @@ function toPosixPath(p: string): string {
 function isManagedClaudeHookCommand(cmd: unknown): boolean {
   if (typeof cmd !== 'string') return false;
   return (
-    cmd.includes('testlens') &&
+    cmd.includes('vibelens') &&
     (cmd.includes(' sync') || cmd.includes('bin.js" sync') || cmd.includes('bin.js sync'))
   );
 }
@@ -226,8 +226,8 @@ export function installGitPostCommitHook(targetDir: string, cliBinPath: string):
   const hookPath = path.join(hooksDir, 'post-commit');
   const posixBin = toPosixPath(cliBinPath);
   const block = `${GIT_HOOK_START}
-if command -v testlens >/dev/null 2>&1; then
-  testlens sync --commit --quiet >/dev/null 2>&1 || true
+if command -v vibelens >/dev/null 2>&1; then
+  vibelens sync --commit --quiet >/dev/null 2>&1 || true
 elif [ -f "${posixBin}" ]; then
   node "${posixBin}" sync --commit --quiet >/dev/null 2>&1 || true
 fi
@@ -288,7 +288,7 @@ export function enableAutoSync(opts: {
   for (const t of SKILL_TARGETS) {
     const dest = path.join(targetDir, t.relativePath);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
-    const content = t.id === 'cursor' ? renderCursorRuleMdc() : TESTLENS_SKILL_MD;
+    const content = t.id === 'cursor' ? renderCursorRuleMdc() : VIBELENS_SKILL_MD;
     fs.writeFileSync(dest, content, 'utf-8');
     installedSkills.push({ target: t.id, path: dest });
   }
@@ -414,7 +414,7 @@ export function getAutoSyncStatus(
     return fs.readFileSync(p, 'utf-8').includes(ALWAYS_ON_BLOCK_START);
   };
 
-  const cursorPath = path.join(dir, '.cursor/rules/testlens.mdc');
+  const cursorPath = path.join(dir, '.cursor/rules/vibelens.mdc');
   const cursorAlwaysApply =
     fs.existsSync(cursorPath) && fs.readFileSync(cursorPath, 'utf-8').includes('alwaysApply: true');
 
@@ -525,7 +525,7 @@ export interface SyncOnceResult {
 }
 
 export async function runAutoSyncOnce(opts: {
-  client: TestlensClient;
+  client: VibelensClient;
   projectKey: string;
   versionName?: string;
   cwd: string;
@@ -545,7 +545,7 @@ export async function runAutoSyncOnce(opts: {
       versionName: opts.versionName || '',
       syncedCommit: null,
       ingestedReports: [],
-      skippedReason: 'Local TestLens server offline',
+      skippedReason: 'Local VibeLens server offline',
     };
   }
 

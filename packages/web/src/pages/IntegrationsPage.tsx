@@ -14,7 +14,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { METHODOLOGY_TEMPLATES } from '@testlens/shared';
+import { METHODOLOGY_TEMPLATES } from '@vibelens/shared';
 import { useWorkspace } from '@/context/WorkspaceContext';
 import { api } from '@/lib/api';
 import { copyText } from '@/lib/utils';
@@ -49,34 +49,34 @@ export function IntegrationsPage() {
   };
 
   const autoEnableSnippet = `# 在被测项目根目录执行一次，即可告别手动粘贴提示词！
-# 1. 初始化项目绑定（若已有 .testlens.json 可跳过）
-testlens init --project ${projectKey || 'my-app'} --name "${projectKey || 'My AI App'}" --url ${integration?.serverUrl || 'http://127.0.0.1:4310'}
+# 1. 初始化项目绑定（若已有 .vibelens.json 可跳过）
+vibelens init --project ${projectKey || 'my-app'} --name "${projectKey || 'My AI App'}" --url ${integration?.serverUrl || 'http://127.0.0.1:4310'}
 
 # 2. 一键开启 4 层全自动同步（Always-On 常驻规则 + Cursor alwaysApply + Git post-commit 钩子 + Claude Code Hooks）
-testlens auto enable
+vibelens auto enable
 
 # 3. 查看自动同步启用状态
-testlens auto status
+vibelens auto status
 
 # 4. 可选：启动实时监听守护（测试一跑完秒级自动上报报告与截图）
-testlens watch --version ${versionName || 'v1.0.0'}`;
+vibelens watch --version ${versionName || 'v1.0.0'}`;
 
   const cliBootstrapSnippet = `# 手动增量同步最新 Git 提交与测试报告（也可交由 Hook 自动触发）
-testlens sync --version ${versionName || 'v1.0.0'} --json
+vibelens sync --version ${versionName || 'v1.0.0'} --json
 
 # 查看全生命周期进度与待人类拍板决策
-testlens lifecycle status --version ${versionName || 'v1.0.0'} --json
-testlens decision list --version ${versionName || 'v1.0.0'} --status pending --json
+vibelens lifecycle status --version ${versionName || 'v1.0.0'} --json
+vibelens decision list --version ${versionName || 'v1.0.0'} --status pending --json
 
 # 随时关闭并清理自动同步钩子（保留你原有的规则与脚本）
-testlens auto disable`;
+vibelens auto disable`;
 
   return (
     <div className="space-y-5">
       <div>
         <h1 className="text-lg font-semibold tracking-tight">本地 AI 编程工具对接中心（全生命周期 CLI + Skill + 引导提示词）</h1>
         <p className="mt-0.5 text-xs text-muted-foreground">
-          零外部云端依赖：将下方 <strong>Skill 文件</strong> 与 <strong>6 阶段全生命周期提示词</strong> 直接接入 Claude Code、Cursor、Codex 或 Antigravity，让 AI 通过 <code className="font-mono">testlens</code> CLI 自动同步需求、决策、任务、测试证据与发布验收。
+          零外部云端依赖：将下方 <strong>Skill 文件</strong> 与 <strong>6 阶段全生命周期提示词</strong> 直接接入 Claude Code、Cursor、Codex 或 Antigravity，让 AI 通过 <code className="font-mono">vibelens</code> CLI 自动同步需求、决策、任务、测试证据与发布验收。
         </p>
       </div>
 
@@ -102,7 +102,7 @@ testlens auto disable`;
               本地 SQLite 存储（WAL）
             </CardDescription>
             <CardTitle className="font-mono text-[11px] break-all">
-              {health?.dbPath || '~/.testlens/testlens.db'}
+              {health?.dbPath || '~/.vibelens/vibelens.db'}
             </CardTitle>
           </CardHeader>
           <CardContent className="text-[11px] text-muted-foreground">
@@ -117,7 +117,7 @@ testlens auto disable`;
               本地证据文件目录
             </CardDescription>
             <CardTitle className="font-mono text-[11px] break-all">
-              {health?.artifactsDir || '~/.testlens/artifacts'}
+              {health?.artifactsDir || '~/.vibelens/artifacts'}
             </CardTitle>
           </CardHeader>
           <CardContent className="text-[11px] text-muted-foreground">
@@ -138,7 +138,7 @@ testlens auto disable`;
               </CardTitle>
             </div>
             <CardDescription className="mt-1">
-              运行一次 <code className="font-mono font-semibold">testlens auto enable</code>，平台自动配置 4 层同步机制：此后你只管用自然语言让 AI 干活，看板自动跟随更新。
+              运行一次 <code className="font-mono font-semibold">vibelens auto enable</code>，平台自动配置 4 层同步机制：此后你只管用自然语言让 AI 干活，看板自动跟随更新。
             </CardDescription>
           </div>
           <Button
@@ -181,7 +181,7 @@ testlens auto disable`;
             <div className="rounded-lg border border-border bg-card p-3 space-y-1">
               <div className="flex items-center gap-1.5 text-xs font-semibold">
                 <Radio className="size-3.5 text-amber-500" />
-                4. testlens watch 监听
+                4. vibelens watch 监听
               </div>
               <p className="text-[11px] text-muted-foreground">
                 监听 Playwright / Vitest / JUnit 报告文件变化，测试跑完秒级自动上报，看板通过 SSE 实时刷新。
@@ -227,7 +227,7 @@ testlens auto disable`;
           <CardContent className="space-y-4">
             <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 lg:grid-cols-4">
               {integration.targets.map((t) => {
-                const installCmd = `testlens skill install --target ${t.id}`;
+                const installCmd = `vibelens skill install --target ${t.id}`;
                 return (
                   <div
                     key={t.id}

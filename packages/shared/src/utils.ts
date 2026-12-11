@@ -156,7 +156,7 @@ export function diffCaseVersions(
 
 export function renderFixPacketMarkdown(packet: Omit<FixPacketDTO, 'markdown'>): string {
   const lines: string[] = [];
-  lines.push(`# TestLens AI Fix Packet (${packet.errorSignature})`);
+  lines.push(`# VibeLens AI Fix Packet (${packet.errorSignature})`);
   lines.push('');
   lines.push(`- **项目**: \`${packet.projectKey}\` | **版本**: \`${packet.versionName}\``);
   lines.push(`- **人工裁决状态**: \`${packet.triageStatus}\` | **疑似类别**: \`${packet.suspectedCategory}\``);

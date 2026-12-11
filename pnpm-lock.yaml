@@ -19,10 +19,10 @@ importers:
 
   packages/cli:
     dependencies:
-      '@testlens/agent-skill':
+      '@vibelens/agent-skill':
         specifier: workspace:*
         version: link:../agent-skill
-      '@testlens/shared':
+      '@vibelens/shared':
         specifier: workspace:*
         version: link:../shared
       commander:
@@ -56,10 +56,10 @@ importers:
       '@fastify/static':
         specifier: ^8.1.1
         version: 8.3.0
-      '@testlens/agent-skill':
+      '@vibelens/agent-skill':
         specifier: workspace:*
         version: link:../agent-skill
-      '@testlens/shared':
+      '@vibelens/shared':
         specifier: workspace:*
         version: link:../shared
       fastify:
@@ -127,7 +127,7 @@ importers:
       '@tanstack/react-table':
         specifier: ^8.21.2
         version: 8.21.3(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@testlens/shared':
+      '@vibelens/shared':
         specifier: workspace:*
         version: link:../shared
       class-variance-authority:

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Check, Copy, ExternalLink, Image as ImageIcon, Terminal } from 'lucide-react';
-import type { TriageStatus } from '@testlens/shared';
+import type { TriageStatus } from '@vibelens/shared';
 import { api } from '@/lib/api';
 import { copyText, formatDuration } from '@/lib/utils';
 import {

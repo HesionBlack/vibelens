@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 import {
   analyzeMethodologyCoverage,
@@ -55,7 +56,7 @@ import {
   type UpsertTestCaseInput,
   type VersionEffectiveStats,
   type VersionStatus,
-} from '@testlens/shared';
+} from '@vibelens/shared';
 import type { ArtifactStorage } from '../storage/artifacts.js';
 import type { SseBus } from '../events/sseBus.js';
 
@@ -154,7 +155,29 @@ export class PlatformService {
 
   deleteProject(projectKey: string): void {
     const project = this.getProjectByKey(projectKey);
+    const artifactRows = this.db
+      .prepare(
+        `SELECT ea.file_path
+         FROM evidence_artifacts ea
+         JOIN test_results tr ON tr.id = ea.result_id
+         JOIN test_runs r ON r.id = tr.run_id
+         WHERE r.project_id = ?`,
+      )
+      .all(project.id) as Array<{ file_path?: string }>;
+
     this.db.prepare('DELETE FROM projects WHERE id = ?').run(project.id);
+
+    for (const row of artifactRows) {
+      if (row.file_path) {
+        try {
+          if (fs.existsSync(row.file_path)) {
+            fs.unlinkSync(row.file_path);
+          }
+        } catch {
+          // Ignore best-effort file cleanup errors
+        }
+      }
+    }
     this.sse.publish({ type: 'project:changed', projectKey });
   }
 
@@ -2372,7 +2395,7 @@ export class PlatformService {
       confirmed_bug:
         '人工已确认为真实业务缺陷（confirmed_bug）。严禁弱化测试断言、Mock 核心逻辑或添加 .skip 绕过！必须修复业务代码根因后重跑验证。',
       outdated_case:
-        '人工已判定为用例过期（outdated_case）。请核对最新需求后更新测试脚本，并通过 `testlens case upsert` 升级用例快照版本（填写 changeNote）。',
+        '人工已判定为用例过期（outdated_case）。请核对最新需求后更新测试脚本，并通过 `vibelens case upsert` 升级用例快照版本（填写 changeNote）。',
       flaky_env:
         '人工判定为环境/时序波动（flaky_env）。请排查异步等待、竞态条件或测试数据隔离问题，避免使用固定 sleep。',
       waived: '人工已标记豁免（waived），除非明确要求，否则无需阻断发布。',
@@ -2400,11 +2423,11 @@ export class PlatformService {
       })),
       recommendedCliFlow: [
         `# 1. 修复代码后仅重跑受影响测试并局部上报`,
-        `testlens ingest --framework playwright --report ./playwright-report.json --version ${versionName} --partial --json`,
+        `vibelens ingest --framework playwright --report ./playwright-report.json --version ${versionName} --partial --json`,
         `# 2. 记录本次修复轮次与 Commit`,
-        `testlens fix record --version ${versionName} --case ${sampleCaseKey} --cluster ${targetCluster.errorSignature} --commit $(git rev-parse --short HEAD) --summary "<填写修复摘要>" --json`,
+        `vibelens fix record --version ${versionName} --case ${sampleCaseKey} --cluster ${targetCluster.errorSignature} --commit $(git rev-parse --short HEAD) --summary "<填写修复摘要>" --json`,
         `# 3. 校验版本质量门禁`,
-        `testlens gate check --version ${versionName} --json`,
+        `vibelens gate check --version ${versionName} --json`,
       ],
     };
 

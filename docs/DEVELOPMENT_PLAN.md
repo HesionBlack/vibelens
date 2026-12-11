@@ -1,7 +1,7 @@
-# TestLens AI —— 全栈技术架构与分阶段开发计划
+# VibeLens —— 全栈技术架构与分阶段开发计划
 
 > **视角**：全栈架构师 / 工程师  
-> **目标**：从 0 到 1 落地本地优先（Local-First）部署的 **TestLens AI** 平台，包含 Web 可视化工作台、本地后端与 SQLite 引擎、多框架 CLI 工具链，以及面向本地 AI 编程工具的 `SKILL.md` 与对接提示词包。
+> **目标**：从 0 到 1 落地本地优先（Local-First）部署的 **VibeLens** 平台，包含 Web 可视化工作台、本地后端与 SQLite 引擎、多框架 CLI 工具链，以及面向本地 AI 编程工具的 `SKILL.md` 与对接提示词包。
 
 ---
 
@@ -18,32 +18,32 @@ flowchart TB
     end
 
     subgraph REPO["被测本地业务项目"]
-        CFG[".testlens.json 项目配置"]
+        CFG[".vibelens.json 项目配置"]
         TESTS["Playwright / Vitest / Pytest 测试套件"]
         REPORTS["测试报告 + 截图/日志产物"]
         TESTS --> REPORTS
     end
 
-    subgraph CLI["@testlens/cli (全局或 npx 调用)"]
+    subgraph CLI["@vibelens/cli (全局或 npx 调用)"]
         CMD["case / version / run / ingest / triage / fix-packet / gate / skill"]
         ADAPTER["报告解析适配器<br/>(Playwright / Vitest / JUnit / Generic)"]
         CMD --> ADAPTER
     end
 
-    subgraph SERVER["本地单进程服务端 (@testlens/server :4310)"]
+    subgraph SERVER["本地单进程服务端 (@vibelens/server :4310)"]
         API["Fastify REST API (/api/v1/*)"]
         SSE["SSE 实时事件流 (/api/v1/events)"]
         CLUSTER["失败指纹聚类 & Fix Packet 引擎"]
         STATIC["内置托管 Web UI 静态资源"]
-        SQLITE[("SQLite (WAL 模式)<br/>~/.testlens/testlens.db")]
-        FS[("本地证据目录<br/>~/.testlens/artifacts/")]
+        SQLITE[("SQLite (WAL 模式)<br/>~/.vibelens/vibelens.db")]
+        FS[("本地证据目录<br/>~/.vibelens/artifacts/")]
         API --> CLUSTER
         API --> SQLITE
         API --> FS
         API --> SSE
     end
 
-    subgraph WEB["Web 可视化工作台 (@testlens/web)"]
+    subgraph WEB["Web 可视化工作台 (@vibelens/web)"]
         UI["React 19 + Tailwind CSS + shadcn/ui + Radix UI"]
         VIS["TanStack Table + ECharts + Diff Viewer"]
         UI --> VIS
@@ -73,10 +73,10 @@ flowchart TB
 
 ## 2. Monorepo 工程目录结构
 
-建议在工作区 `C:\Users\Administrator\orca\workspaces\ai\testlens`（确认后创建）下初始化：
+建议在工作区 `C:\Users\Administrator\orca\workspaces\ai\vibelens`（确认后创建）下初始化：
 
 ```text
-testlens/
+vibelens/
 ├── package.json                 # pnpm monorepo 根脚本 (dev / build / start / test)
 ├── pnpm-workspace.yaml
 ├── tsconfig.base.json
@@ -106,7 +106,7 @@ testlens/
 │   │   └── src/
 │   │       ├── commands/        # init/server/status/feature/version/case/run/ingest/triage/gate/skill
 │   │       ├── adapters/        # playwright.ts / vitest.ts / junit.ts / generic.ts
-│   │       └── client.ts        # 本地服务 HTTP 客户端 + 自动读取 .testlens.json
+│   │       └── client.ts        # 本地服务 HTTP 客户端 + 自动读取 .vibelens.json
 │   └── agent-skill/             # AI 编程工具 Skill 与提示词资产包
 │       ├── SKILL.md             # 标准 Skill 定义文件
 │       ├── prompts/             # 4 套场景化对接提示词模板
@@ -156,43 +156,43 @@ WHERE vcp.release_version_id = :versionId AND vcp.scope_role != 'deprecated';
 
 ## 4. 本地 AI 编程工具对接方案（CLI + Skill + 提示词）
 
-### 4.1 `testlens` CLI 命令契约（AI 友好、确定性 `--json` 输出）
+### 4.1 `vibelens` CLI 命令契约（AI 友好、确定性 `--json` 输出）
 
 | 分类 | 命令示例 | 说明 |
 | :--- | :--- | :--- |
-| **服务与初始化** | `testlens server start [--port 4310]` | 本地单进程启动后端 + Web UI |
-| | `testlens init --project <key> --name <name>` | 在被测项目根目录生成 `.testlens.json` |
-| | `testlens status --json` | 检查本地服务连通性、当前项目与活跃版本 |
-| **版本与功能** | `testlens version create v1.1 --from v1.0 --json` | 从 `v1.0` 切出 `v1.1` 并自动继承回归基线 |
-| | `testlens version diff v1.0 v1.1 --json` | 对比两个版本的通过率、新增回归与用例变化 |
-| **用例管理** | `testlens case upsert --file cases.json --version v1.1 --json` | 批量创建或自动升级用例快照版本（`@v1→@v2`） |
-| | `testlens case list --version v1.1 [--stale] --json` | 拉取版本内用例列表或待复核过期用例 |
-| | `testlens case mark-stale TC-0012 --reason "接口入参变更"` | 标记用例过期，提醒人工或 AI 审视 |
-| **执行与上报** | `testlens ingest --framework playwright --report ./report.json --version v1.1 [--partial]` | 一键解析测试报告与截图并上报（支持 `vitest`/`junit`/`generic`） |
-| | `testlens run diff <runA> <runB> --json` | 对比两次 Run 的修复/回归增量 |
-| **AI 修复闭环** | `testlens triage list --version v1.1 --json` | 按错误指纹列出当前版本未解决失败聚类 |
-| | `testlens fix-packet --version v1.1 [--cluster <sig> \| --case TC-0012] [--format json\|md]` | **核心命令**：输出高信噪比结构化修复包（含堆栈、断言 Diff、截图路径、人工裁决、历史尝试） |
-| | `testlens fix record --case TC-0012 --commit <sha> --summary "..."` | 记录本次 AI 修复动作，串联修复时间线 |
-| **门禁与资产** | `testlens gate check --version v1.1 --json` | 检查版本质量门禁（不通过返回退出码 `2`） |
-| | `testlens skill install --target <claude\|cursor\|codex\|agents>` | 将内置 `SKILL.md` 一键安装到对应 AI 编程工具目录 |
-| | `testlens prompt show <gen-cases\|iterate\|report\|fix-loop>` | 输出即拷即用的对接提示词 |
+| **服务与初始化** | `vibelens server start [--port 4310]` | 本地单进程启动后端 + Web UI |
+| | `vibelens init --project <key> --name <name>` | 在被测项目根目录生成 `.vibelens.json` |
+| | `vibelens status --json` | 检查本地服务连通性、当前项目与活跃版本 |
+| **版本与功能** | `vibelens version create v1.1 --from v1.0 --json` | 从 `v1.0` 切出 `v1.1` 并自动继承回归基线 |
+| | `vibelens version diff v1.0 v1.1 --json` | 对比两个版本的通过率、新增回归与用例变化 |
+| **用例管理** | `vibelens case upsert --file cases.json --version v1.1 --json` | 批量创建或自动升级用例快照版本（`@v1→@v2`） |
+| | `vibelens case list --version v1.1 [--stale] --json` | 拉取版本内用例列表或待复核过期用例 |
+| | `vibelens case mark-stale TC-0012 --reason "接口入参变更"` | 标记用例过期，提醒人工或 AI 审视 |
+| **执行与上报** | `vibelens ingest --framework playwright --report ./report.json --version v1.1 [--partial]` | 一键解析测试报告与截图并上报（支持 `vitest`/`junit`/`generic`） |
+| | `vibelens run diff <runA> <runB> --json` | 对比两次 Run 的修复/回归增量 |
+| **AI 修复闭环** | `vibelens triage list --version v1.1 --json` | 按错误指纹列出当前版本未解决失败聚类 |
+| | `vibelens fix-packet --version v1.1 [--cluster <sig> \| --case TC-0012] [--format json\|md]` | **核心命令**：输出高信噪比结构化修复包（含堆栈、断言 Diff、截图路径、人工裁决、历史尝试） |
+| | `vibelens fix record --case TC-0012 --commit <sha> --summary "..."` | 记录本次 AI 修复动作，串联修复时间线 |
+| **门禁与资产** | `vibelens gate check --version v1.1 --json` | 检查版本质量门禁（不通过返回退出码 `2`） |
+| | `vibelens skill install --target <claude\|cursor\|codex\|agents>` | 将内置 `SKILL.md` 一键安装到对应 AI 编程工具目录 |
+| | `vibelens prompt show <gen-cases\|iterate\|report\|fix-loop>` | 输出即拷即用的对接提示词 |
 
 ### 4.2 内置 `SKILL.md` 规范设计（交付到 `packages/agent-skill/SKILL.md`）
 `SKILL.md` 将明确约束本地 AI 编程工具的**标准行为协议与反作弊护栏**：
-1. **自动发现**：执行前先运行 `testlens status --json` 确认本地平台在线及当前项目/活跃版本。
+1. **自动发现**：执行前先运行 `vibelens status --json` 确认本地平台在线及当前项目/活跃版本。
 2. **多版本纪律**：
-   - 需求变更导致预期变化时，必须通过 `testlens case upsert` 升级用例版本并填写 `--change-note`，不得静默篡改历史测试。
-   - 切新版本前调用 `testlens version create <new> --from <old>` 继承回归基线。
+   - 需求变更导致预期变化时，必须通过 `vibelens case upsert` 升级用例版本并填写 `--change-note`，不得静默篡改历史测试。
+   - 切新版本前调用 `vibelens version create <new> --from <old>` 继承回归基线。
 3. **防“测试剧场”铁律**：
    - 当 `fix-packet` 中人工裁决为 `confirmed_bug` 时，**严禁**修改测试断言或加 `.skip` 绕过，只能修复业务代码。
-   - 修复后必须真实执行测试并用 `testlens ingest` 上报，再调用 `testlens fix record` 记录修复 Commit。
-4. **门禁收尾**：任务结束前必须运行 `testlens gate check --version <ver> --json`，只有门禁通过（或显式汇报阻塞项）才算交付完成。
+   - 修复后必须真实执行测试并用 `vibelens ingest` 上报，再调用 `vibelens fix record` 记录修复 Commit。
+4. **门禁收尾**：任务结束前必须运行 `vibelens gate check --version <ver> --json`，只有门禁通过（或显式汇报阻塞项）才算交付完成。
 
 ### 4.3 内置 4 套场景化对接提示词（Web UI 与 CLI 一键复制）
-1. **【场景 1：需求转用例入库】**：“阅读 `<PRD路径>`，使用 `testlens` Skill 为版本 `<v1.0>` 拆解正向/边界/异常测试用例，调用 `testlens case upsert` 写入平台并输出用例覆盖摘要。”
-2. **【场景 2：版本迭代影响分析】**：“对比 `<v1.0>` 到当前分支的 Git Diff，使用 `testlens` CLI 创建 `<v1.1>` 版本测试计划，识别受影响的旧用例（必要时升级用例快照或标为 Stale），并补充新功能用例。”
-3. **【场景 3：执行测试并上报证据】**：“运行项目测试套件（生成报告与失败截图），使用 `testlens ingest` 上报到版本 `<v1.1>`，并汇报当前通过率与失败聚类。”
-4. **【场景 4：全自动失败修复闭环】**：“调用 `testlens fix-packet --version <v1.1> --format json` 获取未解决失败包；严格遵守人工裁决与反作弊规范修复根因；重跑受影响测试并通过 `testlens ingest --partial` 上报；调用 `testlens fix record` 记录修复并执行 `testlens gate check` 确认门禁变绿。”
+1. **【场景 1：需求转用例入库】**：“阅读 `<PRD路径>`，使用 `vibelens` Skill 为版本 `<v1.0>` 拆解正向/边界/异常测试用例，调用 `vibelens case upsert` 写入平台并输出用例覆盖摘要。”
+2. **【场景 2：版本迭代影响分析】**：“对比 `<v1.0>` 到当前分支的 Git Diff，使用 `vibelens` CLI 创建 `<v1.1>` 版本测试计划，识别受影响的旧用例（必要时升级用例快照或标为 Stale），并补充新功能用例。”
+3. **【场景 3：执行测试并上报证据】**：“运行项目测试套件（生成报告与失败截图），使用 `vibelens ingest` 上报到版本 `<v1.1>`，并汇报当前通过率与失败聚类。”
+4. **【场景 4：全自动失败修复闭环】**：“调用 `vibelens fix-packet --version <v1.1> --format json` 获取未解决失败包；严格遵守人工裁决与反作弊规范修复根因；重跑受影响测试并通过 `vibelens ingest --partial` 上报；调用 `vibelens fix record` 记录修复并执行 `vibelens gate check` 确认门禁变绿。”
 
 ---
 
@@ -242,19 +242,19 @@ WHERE vcp.release_version_id = :versionId AND vcp.scope_role != 'deprecated';
      - 修复轮次时间线展示（`失败 Run → AI Commit → 复测 Run → 通过`）。
 - **验收标准**：多条相同根因失败自动归为一组；人工标记“确认真实 Bug”后，生成的 Fix Packet 自动包含禁止修改断言的强约束说明。
 
-### Phase 5：`testlens` CLI、多框架适配器与 AI Skill / 提示词交付
+### Phase 5：`vibelens` CLI、多框架适配器与 AI Skill / 提示词交付
 - **核心任务**：
   1. 实现 `packages/cli` 全部子命令（`server / init / status / feature / version / case / run / ingest / triage / fix-packet / fix / gate / skill / prompt`），统一 `--json` 输出与退出码规范。
   2. 实现 4 个开箱即用的报告解析适配器：`Playwright JSON`（含自动提取并上传截图附件）、`Vitest/Jest JSON`、`Pytest JUnit XML`、`Generic JSON`。
-  3. 编写 `packages/agent-skill/SKILL.md` 及 4 套高质量场景对接提示词，实现 `testlens skill install` 自动写入目标 AI 编程工具配置目录。
+  3. 编写 `packages/agent-skill/SKILL.md` 及 4 套高质量场景对接提示词，实现 `vibelens skill install` 自动写入目标 AI 编程工具配置目录。
   4. 前端实现 **「AI 对接中心」页面**：展示本地 CLI 配置命令、各 AI 工具（Claude Code / Cursor / Codex / Antigravity）一键安装 Skill 命令、4 套可自动注入当前项目与版本号的对接提示词卡片。
 - **验收标准**：在独立测试目录模拟 AI 编程工具完整跑通 `init → version create → case upsert → ingest (Playwright/Vitest) → fix-packet → fix record → gate check` 全链路。
 
 ### Phase 6：单命令本地部署打包、Demo 种子数据与端到端自测（Dogfooding）
 - **核心任务**：
-  1. 打通单进程生产构建（`packages/server` 托管 `packages/web/dist`），实现 `testlens server start` 一键启动本地完整服务并自动打开浏览器。
-  2. 内置丰富的多版本演示种子数据（`testlens seed`，展示完整 `v1.0 → v1.1 → v1.2` 演进矩阵、截图证据与 AI 修复历史），同时支持一键清空新建真实项目。
-  3. 为平台本身编写 Vitest 单元测试与 Playwright E2E 测试，并使用 `testlens ingest` 将平台自身的测试结果上报回平台进行真实界面验收（Dogfooding）。
+  1. 打通单进程生产构建（`packages/server` 托管 `packages/web/dist`），实现 `vibelens server start` 一键启动本地完整服务并自动打开浏览器。
+  2. 内置丰富的多版本演示种子数据（`vibelens seed`，展示完整 `v1.0 → v1.1 → v1.2` 演进矩阵、截图证据与 AI 修复历史），同时支持一键清空新建真实项目。
+  3. 为平台本身编写 Vitest 单元测试与 Playwright E2E 测试，并使用 `vibelens ingest` 将平台自身的测试结果上报回平台进行真实界面验收（Dogfooding）。
 - **验收标准**：零外部依赖一键启动成功；前端无控制台报错；单元测试与 E2E 全绿；CLI + Skill 全流程验证通过。
 
 ---
@@ -264,6 +264,6 @@ WHERE vcp.release_version_id = :versionId AND vcp.scope_role != 'deprecated';
 | 风险点 | 应对策略 |
 | :--- | :--- |
 | Windows 下 `better-sqlite3` 原生模块编译失败 | 优先检查本地 Node LTS 版本与预编译包；若环境缺少构建工具链，无缝降级或直接选用 Node 22+ 原生 `node:sqlite` / `@libsql/client` 本地文件模式，确保零编译痛点 |
-| 大量截图导致页面加载卡顿或磁盘膨胀 | 证据表记录尺寸与类型，前端列表懒加载，提供 CLI 过期证据清理命令 `testlens gc --keep-days 30` |
+| 大量截图导致页面加载卡顿或磁盘膨胀 | 证据表记录尺寸与类型，前端列表懒加载，提供 CLI 过期证据清理命令 `vibelens gc --keep-days 30` |
 | Playwright/Vitest 报告用例名与平台 `case_key` 匹配不上 | 采用三级自动匹配策略：① 精确匹配 `automation_ref` → ② 解析用例标题中的 `[TC-xxxx]` 标签 → ③ 自动创建待审核草稿用例并标记 `unlinked`，绝不丢弃任何上报结果 |
 | AI 编程工具解析 CLI 输出不稳定 | 所有 CLI 命令在传入 `--json` 时严格只向 `stdout` 输出单段合法 JSON，日志与进度仅输出到 `stderr` |

@@ -1,6 +1,15 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bot, Check, Compass, ShieldCheck, SlidersHorizontal, Sparkles } from 'lucide-react';
+import {
+  AlertTriangle,
+  Bot,
+  Check,
+  Compass,
+  ShieldCheck,
+  SlidersHorizontal,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
 import {
   DESIGN_METHOD_CATALOG,
   METHODOLOGY_TEMPLATES,
@@ -9,7 +18,7 @@ import {
   type MethodologyPolicy,
   type Priority,
   type QualityGateRules,
-} from '@testlens/shared';
+} from '@vibelens/shared';
 import { useWorkspace } from '@/context/WorkspaceContext';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/utils';
@@ -20,6 +29,14 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Switch } from '@/components/ui/switch';
 import { Separator } from '@/components/ui/separator';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 
 const ALL_PRIORITIES: Priority[] = ['P0', 'P1', 'P2', 'P3'];
 
@@ -75,7 +92,11 @@ const REVIEW_PRESETS: Array<{
 
 export function SettingsPage() {
   const qc = useQueryClient();
-  const { projectKey, versionName, activeProject } = useWorkspace();
+  const { projects, projectKey, versionName, activeProject, setProjectKey, setVersionName } =
+    useWorkspace();
+
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [deleteConfirmKey, setDeleteConfirmKey] = useState('');
 
   const [policy, setPolicy] = useState<AutoReviewPolicy>(REVIEW_PRESETS[0].policy);
   const [methodologyPolicy, setMethodologyPolicy] = useState<MethodologyPolicy>(
@@ -159,6 +180,22 @@ export function SettingsPage() {
     onSuccess: () => {
       qc.invalidateQueries();
       showToast('测试设计方法论基线已保存，AI 提示词与覆盖体检已同步更新');
+    },
+  });
+
+  const deleteProjectMutation = useMutation({
+    mutationFn: () => api.deleteProject(projectKey),
+    onSuccess: () => {
+      const remaining = projects.filter((p) => p.key !== projectKey);
+      setDeleteDialogOpen(false);
+      setDeleteConfirmKey('');
+      if (remaining.length > 0) {
+        setProjectKey(remaining[0].key);
+      } else {
+        setProjectKey('');
+        setVersionName('');
+      }
+      qc.invalidateQueries();
     },
   });
 
@@ -424,7 +461,7 @@ export function SettingsPage() {
             测试设计方法论基线（ISTQB + 风险驱动 + 测试金字塔）
           </CardTitle>
           <CardDescription>
-            配置项目必选/推荐测试方法论；保存后将<strong>自动注入「AI 工具对接中心」的生成提示词</strong>，并驱动用例库与 CLI <code className="font-mono">testlens case coverage</code> 的覆盖盲区检查。
+            配置项目必选/推荐测试方法论；保存后将<strong>自动注入「AI 工具对接中心」的生成提示词</strong>，并驱动用例库与 CLI <code className="font-mono">vibelens case coverage</code> 的覆盖盲区检查。
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-5">
@@ -601,7 +638,7 @@ export function SettingsPage() {
             发布质量门禁规则（Quality Gate）
           </CardTitle>
           <CardDescription>
-            页面质量门禁与 CLI 命令 <code className="font-mono">testlens gate check</code> 共用以下规则。
+            页面质量门禁与 CLI 命令 <code className="font-mono">vibelens gate check</code> 共用以下规则。
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -683,6 +720,69 @@ export function SettingsPage() {
           </div>
         </CardContent>
       </Card>
+
+      {/* Card 4: Danger Zone — Delete Project */}
+      <Card className="border-rose-500/35">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-1.5 text-rose-600 dark:text-rose-400">
+            <AlertTriangle className="size-4" />
+            危险操作区 · 删除当前项目
+          </CardTitle>
+          <CardDescription>
+            删除项目 <span className="font-mono font-semibold">{activeProject?.name || projectKey}</span>（
+            <code className="font-mono">{projectKey}</code>）将永久移除其全部迭代版本、任务看板、决策记录、测试用例、执行历史与本地证据文件。
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-xs text-muted-foreground">
+            此操作仅删除 VibeLens 本地数据库与证据副本，不会删除你磁盘上的源代码目录。
+          </p>
+          <Button
+            size="sm"
+            variant="destructive"
+            onClick={() => {
+              setDeleteConfirmKey('');
+              setDeleteDialogOpen(true);
+            }}
+          >
+            <Trash2 className="size-3.5" />
+            删除此项目
+          </Button>
+        </CardContent>
+      </Card>
+
+      <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-rose-600 dark:text-rose-400">
+              <AlertTriangle className="size-4" />
+              确认永久删除项目
+            </DialogTitle>
+            <DialogDescription>
+              请输入项目标识 <code className="rounded bg-muted px-1.5 py-0.5 font-mono">{projectKey}</code> 以确认永久删除{' '}
+              <strong className="text-foreground">{activeProject?.name || projectKey}</strong>。
+            </DialogDescription>
+          </DialogHeader>
+          <Input
+            placeholder={projectKey}
+            value={deleteConfirmKey}
+            onChange={(e) => setDeleteConfirmKey(e.target.value)}
+          />
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeleteDialogOpen(false)}>
+              取消
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => deleteProjectMutation.mutate()}
+              disabled={deleteConfirmKey.trim() !== projectKey || deleteProjectMutation.isPending}
+            >
+              <Trash2 className="size-3.5" />
+              {deleteProjectMutation.isPending ? '删除中...' : '确认永久删除'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

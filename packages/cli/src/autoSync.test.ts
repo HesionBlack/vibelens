@@ -13,7 +13,7 @@ import {
   upsertManagedBlock,
 } from './autoSync.js';
 
-describe('@testlens/cli autoSync', () => {
+describe('@vibelens/cli autoSync', () => {
   it('upserts and removes managed blocks while preserving existing user content', () => {
     const original = '# My Project Rules\n\nKeep code clean.\n';
     const block = '<!-- S -->\nManaged line\n<!-- E -->';
@@ -40,7 +40,7 @@ describe('@testlens/cli autoSync', () => {
   });
 
   it('enables, inspects, and cleanly disables auto-sync across rules, Git hooks, and Claude hooks', () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'testlens-auto-'));
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vibelens-auto-'));
     try {
       // Simulate existing repo with .git, custom AGENTS.md, custom .claude/settings.json
       fs.mkdirSync(path.join(tmpDir, '.git', 'hooks'), { recursive: true });
@@ -54,7 +54,7 @@ describe('@testlens/cli autoSync', () => {
 
       const enabled = enableAutoSync({
         targetDir: tmpDir,
-        cliBinPath: 'E:\\AiPrj\\aiworkspace\\testlens\\packages\\cli\\dist\\bin.js',
+        cliBinPath: 'E:\\AiPrj\\aiworkspace\\vibelens\\packages\\cli\\dist\\bin.js',
       });
       expect(enabled.installedSkills).toHaveLength(4);
       expect(enabled.gitHookPath).toBeTruthy();

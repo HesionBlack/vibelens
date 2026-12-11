@@ -204,7 +204,7 @@ export function OverviewPage() {
             </div>
           </div>
           <code className="shrink-0 rounded-md border border-border bg-card px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground">
-            testlens gate check --version {data.versionName}
+            vibelens gate check --version {data.versionName}
           </code>
         </CardContent>
       </Card>
@@ -337,7 +337,7 @@ export function OverviewPage() {
             {stats.executedTotal === 0 ? (
               <div className="rounded-lg border border-dashed border-border bg-muted/30 py-8 text-center text-xs text-muted-foreground">
                 当前版本已规划 {stats.plannedTotal} 条用例，尚未上报测试执行结果（运行{' '}
-                <code className="font-mono">testlens ingest</code> 后自动分析）。
+                <code className="font-mono">vibelens ingest</code> 后自动分析）。
               </div>
             ) : data.topClusters.length === 0 ? (
               <div className="rounded-lg border border-dashed border-emerald-500/30 bg-emerald-500/5 py-8 text-center text-xs text-emerald-700 dark:text-emerald-400">
@@ -394,7 +394,7 @@ export function OverviewPage() {
           <CardContent className="space-y-2">
             {data.recentRuns.length === 0 ? (
               <div className="rounded-lg border border-dashed border-border py-8 text-center text-xs text-muted-foreground">
-                暂无执行记录，使用 <code className="font-mono">testlens ingest</code> 上报首次执行。
+                暂无执行记录，使用 <code className="font-mono">vibelens ingest</code> 上报首次执行。
               </div>
             ) : (
               data.recentRuns.map((run) => (

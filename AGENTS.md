@@ -1,4 +1,4 @@
-# AGENTS.md — VibeLens / TestLens AI 仓库协作规范
+# AGENTS.md — VibeLens 仓库协作规范
 
 本仓库对应 GitHub 私有仓库：`https://github.com/HesionBlack/vibelens`（默认分支 `main`）。
 

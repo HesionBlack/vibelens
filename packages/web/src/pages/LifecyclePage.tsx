@@ -30,7 +30,7 @@ import {
   type LifecycleStageStatus,
   type StageChecklistItem,
   type TaskStatus,
-} from '@testlens/shared';
+} from '@vibelens/shared';
 import { useWorkspace } from '@/context/WorkspaceContext';
 import { api } from '@/lib/api';
 import { cn, copyText, formatDateTime } from '@/lib/utils';
@@ -260,7 +260,7 @@ export function LifecyclePage() {
         <CardContent className="py-16 text-center space-y-2">
           <div className="text-sm font-medium">当前项目尚未创建迭代版本</div>
           <p className="text-xs text-muted-foreground">
-            请先在顶部栏点击「切出新版本」或通过 CLI 运行 <code className="font-mono">testlens init</code>。
+            请先在顶部栏点击「切出新版本」或通过 CLI 运行 <code className="font-mono">vibelens init</code>。
           </p>
         </CardContent>
       </Card>
@@ -721,8 +721,8 @@ export function LifecyclePage() {
                                 : `仍有 ${overview.testStats.failed} 条失败用例，建议前往 AI 诊断中心修复闭环`}
                           </div>
                           <p className="mt-0.5 text-[11px] text-muted-foreground">
-                            通过 <code className="font-mono">testlens sync</code> 或{' '}
-                            <code className="font-mono">testlens watch</code> 自动上报测试报告与截图。
+                            通过 <code className="font-mono">vibelens sync</code> 或{' '}
+                            <code className="font-mono">vibelens watch</code> 自动上报测试报告与截图。
                           </p>
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -867,7 +867,7 @@ export function LifecyclePage() {
                 <Textarea
                   rows={3}
                   className="text-xs"
-                  placeholder="用几句话记录本阶段结论，或让 AI 通过 testlens lifecycle stage 自动同步..."
+                  placeholder="用几句话记录本阶段结论，或让 AI 通过 vibelens lifecycle stage 自动同步..."
                   value={stageSummary}
                   onChange={(e) => setStageSummary(e.target.value)}
                 />

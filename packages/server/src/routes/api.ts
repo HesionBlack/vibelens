@@ -22,15 +22,15 @@ import {
   UpsertFeatureInputSchema,
   UpsertTestCaseInputSchema,
   VersionStatusSchema,
-} from '@testlens/shared';
+} from '@vibelens/shared';
 import {
   INTEGRATION_PROMPTS,
   SKILL_TARGETS,
-  TESTLENS_SKILL_MD,
+  VIBELENS_SKILL_MD,
   renderAlwaysOnAgentRules,
   renderCursorRuleMdc,
   renderPromptTemplate,
-} from '@testlens/agent-skill';
+} from '@vibelens/agent-skill';
 import type { PlatformService } from '../services/platformService.js';
 import type { LifecycleService } from '../services/lifecycleService.js';
 import type { SseBus } from '../events/sseBus.js';
@@ -49,7 +49,7 @@ export function registerApiRoutes(
     const projects = service.listProjects();
     return {
       ok: true,
-      service: 'testlens-local-server',
+      service: 'vibelens-local-server',
       version: '1.0.0',
       dbPath: config.dbPath,
       artifactsDir: config.artifactsDir,
@@ -590,7 +590,7 @@ export function registerApiRoutes(
     }));
     return {
       serverUrl,
-      skillMarkdown: TESTLENS_SKILL_MD,
+      skillMarkdown: VIBELENS_SKILL_MD,
       alwaysOnRulesMarkdown: renderAlwaysOnAgentRules(),
       cursorRuleMdc: renderCursorRuleMdc(),
       targets: SKILL_TARGETS,

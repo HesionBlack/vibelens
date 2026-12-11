@@ -24,7 +24,7 @@ import {
   type UpdateLifecycleStageInput,
   type UpsertDevTaskInput,
   type VersionStatus,
-} from '@testlens/shared';
+} from '@vibelens/shared';
 import type { PlatformService } from './platformService.js';
 import type { SseBus } from '../events/sseBus.js';
 
@@ -1013,7 +1013,7 @@ export class LifecycleService {
         return {
           stageId: 'verification',
           headline: `已入库 ${params.testStats.plannedTotal} 条用例，运行自动化测试并上报首份证据`,
-          detail: '复制「场景 3」提示词让 AI 跑完测试并执行 testlens ingest，即可点亮质量大盘与截图证据链。',
+          detail: '复制「场景 3」提示词让 AI 跑完测试并执行 vibelens ingest，即可点亮质量大盘与截图证据链。',
           recommendedPromptId: 'report',
           primaryCtaLabel: '查看 AI 接入指引',
           primaryCtaPath: '/integrations',

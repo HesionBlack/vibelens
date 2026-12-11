@@ -1,10 +1,10 @@
 {
-  "name": "@testlens/cli",
+  "name": "@vibelens/cli",
   "version": "1.0.0",
   "type": "module",
   "main": "./dist/index.js",
   "bin": {
-    "testlens": "./dist/bin.js"
+    "vibelens": "./dist/bin.js"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
@@ -13,8 +13,8 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@testlens/agent-skill": "workspace:*",
-    "@testlens/shared": "workspace:*",
+    "@vibelens/agent-skill": "workspace:*",
+    "@vibelens/shared": "workspace:*",
     "commander": "^13.1.0",
     "fast-xml-parser": "^5.0.9",
     "picocolors": "^1.1.1",

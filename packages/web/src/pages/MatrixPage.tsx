@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, ArrowLeftRight, CheckCircle2, Clock, Minus, XCircle } from 'lucide-react';
-import type { MatrixCellDTO } from '@testlens/shared';
+import type { MatrixCellDTO } from '@vibelens/shared';
 import { useWorkspace } from '@/context/WorkspaceContext';
 import { api } from '@/lib/api';
 import { cn, formatDuration } from '@/lib/utils';

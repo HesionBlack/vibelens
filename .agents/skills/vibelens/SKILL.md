@@ -1,11 +1,11 @@
 ---
-name: testlens
-description: Operate the local TestLens AI testing visualization platform via the testlens CLI for multi-version test case management, automated test report ingestion, failure triage, AI Fix Packet consumption, and release quality gate verification. Use whenever creating/updating test cases, iterating feature versions, reporting Playwright/Vitest/Pytest test runs, or fixing failing tests in a closed loop.
+name: vibelens
+description: Operate the local VibeLens testing visualization platform via the vibelens CLI for multi-version test case management, automated test report ingestion, failure triage, AI Fix Packet consumption, and release quality gate verification. Use whenever creating/updating test cases, iterating feature versions, reporting Playwright/Vitest/Pytest test runs, or fixing failing tests in a closed loop.
 ---
 
-# TestLens AI — VibeCoding 全生命周期研发与测试闭环 Skill
+# VibeLens — VibeCoding 全生命周期研发与测试闭环 Skill
 
-你正在与本地运行的 **TestLens AI（VibeCoding 全生命周期研发中枢）** 协作。所有读写均通过 `testlens` CLI（携带 `--json` 参数）完成。
+你正在与本地运行的 **VibeLens（VibeCoding 全生命周期研发中枢）** 协作。所有读写均通过 `vibelens` CLI（携带 `--json` 参数）完成。
 
 ## 0. VibeCoding 6 阶段全生命周期规范（清晰 · 可视化 · 人类友好）
 
@@ -13,42 +13,42 @@ description: Operate the local TestLens AI testing visualization platform via th
 
 - **查看当前项目全生命周期状态与待拍板决策**：
   ```bash
-  testlens lifecycle status --version v1.1 --json
-  testlens decision list --version v1.1 --status pending --json
+  vibelens lifecycle status --version v1.1 --json
+  vibelens decision list --version v1.1 --status pending --json
   ```
 - **更新阶段状态与产出摘要**（让人在看板一眼看懂当前进展）：
   ```bash
-  testlens lifecycle stage ideation --version v1.1 --status completed --doc docs/PRD.md --summary "已定界 4 个核心模块与非目标范围" --json
+  vibelens lifecycle stage ideation --version v1.1 --status completed --doc docs/PRD.md --summary "已定界 4 个核心模块与非目标范围" --json
   ```
 - **同步与推进开发任务看板**：
   ```bash
-  testlens task upsert --file .testlens-tasks.json --version v1.1 --json
-  testlens task update TASK-01 --version v1.1 --status in_progress --json
-  testlens task update TASK-01 --version v1.1 --status done --commit <git-sha> --json
+  vibelens task upsert --file .vibelens-tasks.json --version v1.1 --json
+  vibelens task update TASK-01 --version v1.1 --status in_progress --json
+  vibelens task update TASK-01 --version v1.1 --status done --commit <git-sha> --json
   ```
 - **遇需求歧义、重大架构取舍或 PRD-代码冲突时，严禁盲猜，立即发起人类决策卡**：
   ```bash
-  testlens decision create --version v1.1 --stage design --category architecture --title "选择本地存储引擎" --context "方案 A: SQLite WAL；方案 B: IndexedDB" --recommend "推荐 SQLite WAL，零运维且支持多端 CLI 读写" --json
+  vibelens decision create --version v1.1 --stage design --category architecture --title "选择本地存储引擎" --context "方案 A: SQLite WAL；方案 B: IndexedDB" --recommend "推荐 SQLite WAL，零运维且支持多端 CLI 读写" --json
   ```
 - **记录关键里程碑动态（写入人类可读故事线）**：
   ```bash
-  testlens note add --version v1.1 --stage coding --title "完成登录与团队邀请主流程联调" --detail "前端表单校验与后端接口已打通，待进入 E2E 验证" --json
+  vibelens note add --version v1.1 --stage coding --title "完成登录与团队邀请主流程联调" --detail "前端表单校验与后端接口已打通，待进入 E2E 验证" --json
   ```
 - **关键节点 Git Checkpoint 提交铁律（防改崩、可随时回滚）**：
-  - 每完成一个关键节点（① 需求/架构文档定稿；② 单个独立任务/模块完成并通过构建；③ 测试修复变绿通过门禁；④ 版本正式发布前），**必须立即执行小步 `git commit`（并按仓库规范及时 `git push`）**，将对应 Commit SHA 写入 `testlens task update --commit <sha>` 或 `testlens fix record --commit <sha>`。
+  - 每完成一个关键节点（① 需求/架构文档定稿；② 单个独立任务/模块完成并通过构建；③ 测试修复变绿通过门禁；④ 版本正式发布前），**必须立即执行小步 `git commit`（并按仓库规范及时 `git push`）**，将对应 Commit SHA 写入 `vibelens task update --commit <sha>` 或 `vibelens fix record --commit <sha>`。
   - 严禁在未提交当前稳定检查点的情况下跨模块大幅重构。
 
 ## 1. 先决检查（每次会话开始先执行）
 
 ```bash
-testlens status --json
+vibelens status --json
 ```
 
-- 若提示缺少 `.testlens.json`，先初始化项目：
+- 若提示缺少 `.vibelens.json`，先初始化项目：
   ```bash
-  testlens init --project <project-key> --name "<项目名称>" --url http://127.0.0.1:4310
+  vibelens init --project <project-key> --name "<项目名称>" --url http://127.0.0.1:4310
   ```
-- 若本地服务未启动，提醒用户运行或后台启动：`testlens server start`。
+- 若本地服务未启动，提醒用户运行或后台启动：`vibelens server start`。
 
 ## 2. 测试设计方法论规范（ISTQB + 风险驱动 + 测试金字塔）
 
@@ -73,33 +73,33 @@ testlens status --json
   3. **歧义先问、冲突标红**：遇到 PRD 未说明的边界或参数约束时，先输出「待确认需求歧义清单」向用户确认；若发现代码实现与 PRD 规则冲突，严禁迁就代码修改预期，必须显式标红「PRD 与代码冲突项」。
 - **方法论与需求锚定自检**：用例入库后，运行以下命令检查各功能模块是否缺失必选方法论或存在未锚定用例：
   ```bash
-  testlens case coverage --version v1.1 --json
+  vibelens case coverage --version v1.1 --json
   ```
 
 ## 3. 多版本迭代工作流规范
 
 1. **开启新功能迭代版本时**，必须基于上一稳定版本切出新版本测试计划（自动继承回归基线）：
    ```bash
-   testlens version create v1.1 --from v1.0 --branch feat/v1.1 --json
+   vibelens version create v1.1 --from v1.0 --branch feat/v1.1 --json
    ```
 2. **同步或升级测试用例时**，将用例整理为 JSON 数组并通过 CLI 写入（每条务必填写 `designMethod` 与 `requirementRef`）：
    ```bash
-   testlens case upsert --file .testlens-cases.json --version v1.1 --json
+   vibelens case upsert --file .vibelens-cases.json --version v1.1 --json
    ```
    - 已有 `caseKey` 的用例若步骤或预期变化，平台会自动派生不可变新快照版本（`@v1 -> @v2`），请务必填写清晰的 `changeNote`。
    - 若某条旧用例受本次需求变更影响、但暂不确定新预期，先标记过期提醒人工审核：
      ```bash
-     testlens case mark-stale TC-0012 --reason "接口新增必填字段"
+     vibelens case mark-stale TC-0012 --reason "接口新增必填字段"
      ```
 3. **AI 独立分级评审测试用例**：
    - 用例入库时会按系统设置中的「自动审核策略」自动分流为 `ai_approved` 或 `needs_human`。
    - 如需执行批量自动初审或以独立 QA Reviewer 角色语义审查待审用例：
      ```bash
      # 按项目设置策略批量自动初审
-     testlens case review --auto --version v1.1 --json
+     vibelens case review --auto --version v1.1 --json
 
      # 独立语义评审后写入单条结论（严禁给弱断言用例打 ai_approved）
-     testlens case review TC-0012 --status ai_approved --score 94 --by ai-reviewer --note "覆盖正向与异常边界，断言可验证" --json
+     vibelens case review TC-0012 --status ai_approved --score 94 --by ai-reviewer --note "覆盖正向与异常边界，断言可验证" --json
      ```
 
 ## 4. 执行测试并上报证据
@@ -108,10 +108,10 @@ testlens status --json
 
 ```bash
 # 全量回归上报
-testlens ingest --framework playwright --report ./playwright-report.json --version v1.1 --json
+vibelens ingest --framework playwright --report ./playwright-report.json --version v1.1 --json
 
 # 修复后局部重跑上报（保留本版本其他用例最新有效状态）
-testlens ingest --framework vitest --report ./vitest-report.json --version v1.1 --partial --json
+vibelens ingest --framework vitest --report ./vitest-report.json --version v1.1 --partial --json
 ```
 
 ## 5. 失败自动修复闭环（核心流程）
@@ -120,25 +120,25 @@ testlens ingest --framework vitest --report ./vitest-report.json --version v1.1 
 
 1. **拉取失败聚类**：
    ```bash
-   testlens triage list --version v1.1 --json
+   vibelens triage list --version v1.1 --json
    ```
 2. **获取高信噪比 AI Fix Packet**：
    ```bash
-   testlens fix-packet --version v1.1 --cluster <errorSignature> --format json
+   vibelens fix-packet --version v1.1 --cluster <errorSignature> --format json
    ```
 3. **严格遵守反“测试剧场”铁律**：
    - 检查 Fix Packet 中的 `triageStatus` 与 `guardrailInstruction`。
    - 当 `triageStatus == "confirmed_bug"` 或默认业务缺陷时，**严禁通过弱化断言、Mock 掉核心逻辑或添加 `.skip` 让测试变绿**，必须修复应用代码根因。
-   - 只有当 `triageStatus == "outdated_case"` 或需求确实改变时，才可同步更新测试脚本并调用 `testlens case upsert` 升级用例快照版本。
+   - 只有当 `triageStatus == "outdated_case"` 或需求确实改变时，才可同步更新测试脚本并调用 `vibelens case upsert` 升级用例快照版本。
    - 仔细阅读 `previousFixAttempts`，禁止重复已经失败的修复策略。
 4. **验证并记录修复轮次**：
-   - 修改代码后重跑受影响测试并 `testlens ingest --partial`。
+   - 修改代码后重跑受影响测试并 `vibelens ingest --partial`。
    - 记录本次修复以便平台串联修复时间线：
      ```bash
-     testlens fix record --version v1.1 --case <TC-KEY> --commit <git-sha> --summary "修复了空指针异常" --json
+     vibelens fix record --version v1.1 --case <TC-KEY> --commit <git-sha> --summary "修复了空指针异常" --json
      ```
 5. **发布前质量门禁检查**：
    ```bash
-   testlens gate check --version v1.1 --json
+   vibelens gate check --version v1.1 --json
    ```
    - 退出码为 `0` 表示门禁通过；退出码为 `2` 表示仍有阻塞项，需继续修复或向用户清晰汇报未通过的门禁规则。

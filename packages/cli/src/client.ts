@@ -1,4 +1,4 @@
-export class TestlensClient {
+export class VibelensClient {
   constructor(private readonly baseUrl: string) {}
 
   async request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -14,7 +14,7 @@ export class TestlensClient {
       });
     } catch (err) {
       throw new Error(
-        `无法连接本地 TestLens 服务 (${this.baseUrl})。请先运行 "testlens server start" 或 "pnpm start"。原始错误: ${(err as Error).message}`,
+        `无法连接本地 VibeLens 服务 (${this.baseUrl})。请先运行 "vibelens server start" 或 "pnpm start"。原始错误: ${(err as Error).message}`,
       );
     }
 
@@ -44,5 +44,9 @@ export class TestlensClient {
 
   patch<T>(path: string, body: unknown) {
     return this.request<T>(path, { method: 'PATCH', body: JSON.stringify(body) });
+  }
+
+  delete<T>(path: string) {
+    return this.request<T>(path, { method: 'DELETE' });
   }
 }

@@ -42,7 +42,7 @@ function makeMockScreenshotSvg(params: {
 
   <rect x="72" y="332" width="816" height="132" rx="8" fill="#090d16" stroke="#1e293b"/>
   <text x="92" y="362" fill="#38bdf8" font-family="ui-monospace, Consolas, monospace" font-size="12">DOM / Network Telemetry Snapshot</text>
-  <text x="92" y="392" fill="#e2e8f0" font-family="ui-monospace, Consolas, monospace" font-size="12">Viewport: 1440x900 | Framework: Playwright Chromium | Captured by TestLens Agent</text>
+  <text x="92" y="392" fill="#e2e8f0" font-family="ui-monospace, Consolas, monospace" font-size="12">Viewport: 1440x900 | Framework: Playwright Chromium | Captured by VibeLens Agent</text>
   <text x="92" y="422" fill="#f87171" font-family="ui-monospace, Consolas, monospace" font-size="12">${params.detailLine}</text>
 </svg>`;
   return Buffer.from(svg, 'utf-8').toString('base64');

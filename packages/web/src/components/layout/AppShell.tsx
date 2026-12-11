@@ -3,6 +3,7 @@ import { Link, NavLink, useLocation } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Activity,
+  AlertTriangle,
   Bot,
   Compass,
   FolderGit2,
@@ -20,6 +21,7 @@ import {
   Sparkles,
   Sun,
   TerminalSquare,
+  Trash2,
 } from 'lucide-react';
 import { useWorkspace } from '@/context/WorkspaceContext';
 import { api } from '@/lib/api';
@@ -80,6 +82,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     versions,
     projectKey,
     versionName,
+    activeProject,
     setProjectKey,
     setVersionName,
     theme,
@@ -101,6 +104,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [projNameInput, setProjNameInput] = useState('');
   const [projRepoInput, setProjRepoInput] = useState('');
 
+  const [deleteProjOpen, setDeleteProjOpen] = useState(false);
+  const [deleteConfirmInput, setDeleteConfirmInput] = useState('');
+
   const [newVerOpen, setNewVerOpen] = useState(false);
   const [verNameInput, setVerNameInput] = useState('');
   const [parentVerInput, setParentVerInput] = useState<string>('__none__');
@@ -121,6 +127,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       setProjKeyInput('');
       setProjNameInput('');
       setProjRepoInput('');
+    },
+  });
+
+  const deleteProjectMutation = useMutation({
+    mutationFn: () => api.deleteProject(projectKey),
+    onSuccess: () => {
+      const remaining = projects.filter((p) => p.key !== projectKey);
+      setDeleteProjOpen(false);
+      setDeleteConfirmInput('');
+      if (remaining.length > 0) {
+        setProjectKey(remaining[0].key);
+      } else {
+        setProjectKey('');
+        setVersionName('');
+      }
+      qc.invalidateQueries();
     },
   });
 
@@ -151,7 +173,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <Sparkles className="size-4" />
           </div>
           <div className="leading-tight">
-            <div className="text-sm font-bold tracking-tight">TestLens AI</div>
+            <div className="text-sm font-bold tracking-tight">VibeLens</div>
             <div className="text-[10px] text-muted-foreground">VibeCoding 全生命周期中枢</div>
           </div>
         </div>
@@ -197,7 +219,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </span>
           </div>
           <div className="rounded-md bg-muted/70 px-2.5 py-1.5 font-mono text-[10px] text-muted-foreground">
-            CLI: testlens --json
+            CLI: vibelens --json
           </div>
         </div>
       </aside>
@@ -229,6 +251,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               >
                 <Plus className="size-3.5" />
               </Button>
+              {projectKey && (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  title="删除当前项目"
+                  className="text-muted-foreground hover:text-rose-600 hover:bg-rose-500/10"
+                  onClick={() => {
+                    setDeleteConfirmInput('');
+                    setDeleteProjOpen(true);
+                  }}
+                >
+                  <Trash2 className="size-3.5" />
+                </Button>
+              )}
             </div>
 
             <div className="h-4 w-px bg-border" />
@@ -286,7 +322,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
                 你可以新建一个被测项目，或在本地代码仓库运行{' '}
                 <code className="rounded bg-muted px-1.5 py-0.5 font-mono">
-                  testlens init --project &lt;key&gt; --name &lt;name&gt;
+                  vibelens init --project &lt;key&gt; --name &lt;name&gt;
                 </code>{' '}
                 由 AI 编程工具自动接入。
               </p>
@@ -323,7 +359,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <DialogHeader>
             <DialogTitle>新建被测项目</DialogTitle>
             <DialogDescription>
-              创建本地项目空间后，可在代码仓库运行 `testlens init` 快速绑定 CLI。
+              创建本地项目空间后，可在代码仓库运行 `vibelens init` 快速绑定 CLI。
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
@@ -361,6 +397,50 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               disabled={!projKeyInput.trim() || !projNameInput.trim() || createProjectMutation.isPending}
             >
               创建项目
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete Project Confirm Dialog */}
+      <Dialog open={deleteProjOpen} onOpenChange={setDeleteProjOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-rose-600 dark:text-rose-400">
+              <AlertTriangle className="size-4" />
+              确认永久删除项目
+            </DialogTitle>
+            <DialogDescription>
+              即将永久删除项目{' '}
+              <strong className="text-foreground">
+                {activeProject?.name || projectKey} ({projectKey})
+              </strong>{' '}
+              及其名下所有迭代版本、阶段记录、任务、决策、测试用例、执行记录与本地截图证据。此操作不可恢复。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <label className="text-xs font-medium">
+              请输入项目 Key <code className="rounded bg-muted px-1.5 py-0.5 font-mono">{projectKey}</code> 以确认删除：
+            </label>
+            <Input
+              placeholder={projectKey}
+              value={deleteConfirmInput}
+              onChange={(e) => setDeleteConfirmInput(e.target.value)}
+            />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeleteProjOpen(false)}>
+              取消
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => deleteProjectMutation.mutate()}
+              disabled={
+                deleteConfirmInput.trim() !== projectKey || deleteProjectMutation.isPending
+              }
+            >
+              <Trash2 className="size-3.5" />
+              {deleteProjectMutation.isPending ? '删除中...' : '确认永久删除'}
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -39,7 +39,7 @@ import type {
   UpsertTestCaseInput,
   VersionEffectiveStats,
   VersionStatus,
-} from '@testlens/shared';
+} from '@vibelens/shared';
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
@@ -123,6 +123,10 @@ export const api = {
   listProjects: () => request<{ items: ProjectDTO[] }>('/api/v1/projects').then((r) => r.items),
   createProject: (input: CreateProjectInput) =>
     request<ProjectDTO>('/api/v1/projects', { method: 'POST', body: JSON.stringify(input) }),
+  deleteProject: (projectKey: string) =>
+    request<{ ok: boolean }>(`/api/v1/projects/${encodeURIComponent(projectKey)}`, {
+      method: 'DELETE',
+    }),
 
   listFeatures: (projectKey: string) =>
     request<{ items: FeatureDTO[] }>(`/api/v1/projects/${projectKey}/features`).then(
