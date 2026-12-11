@@ -2,15 +2,20 @@ import fs from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 import {
   analyzeMethodologyCoverage,
+  analyzeVersionHealth,
   auditAndEvaluateCaseReview,
   AutoReviewPolicySchema,
+  bumpSemver,
   classifyFailureCategory,
+  compareSemver,
   computeErrorSignature,
   condenseStackTrace,
   diffCaseVersions,
   MethodologyPolicySchema,
   QualityGateRulesSchema,
   renderFixPacketMarkdown,
+  suggestNextVersions,
+  validateVersionCandidate,
   type AssertionDiff,
   type AutoReviewPolicy,
   type AutoReviewPolicyInput,
@@ -33,6 +38,7 @@ import {
   type MethodologyPolicy,
   type MethodologyPolicyInput,
   type NetworkErrorEntry,
+  type PrereleaseTag,
   type Priority,
   type ProjectDTO,
   type QualityFlag,
@@ -45,6 +51,7 @@ import {
   type ReviewStatus,
   type RunSummaryStats,
   type ScopeRole,
+  type SemverSuggestion,
   type TestCaseDTO,
   type TestCaseVersionDTO,
   type TestResultDTO,
@@ -52,9 +59,11 @@ import {
   type TestStep,
   type TriageStatus,
   type TriageUpdateInput,
+  type UpdateVersionInput,
   type UpsertFeatureInput,
   type UpsertTestCaseInput,
   type VersionEffectiveStats,
+  type VersionHealthIssue,
   type VersionStatus,
 } from '@vibelens/shared';
 import type { ArtifactStorage } from '../storage/artifacts.js';
@@ -300,7 +309,7 @@ export class PlatformService {
       )
       .all(project.id) as Row[];
 
-    return rows.map((r) => {
+    const items = rows.map((r) => {
       const id = Number(r.id);
       return {
         id,
@@ -315,6 +324,37 @@ export class PlatformService {
         stats: includeStats ? this.getVersionEffectiveStats(project.id, id) : undefined,
       };
     });
+
+    // Always sort by SemVer 2.0.0 ascending (oldest -> newest) so Matrix columns & lineage stay logical
+    items.sort((a, b) => {
+      const semverCmp = compareSemver(a.versionName, b.versionName);
+      if (semverCmp !== 0) return semverCmp;
+      const timeCmp = a.createdAt.localeCompare(b.createdAt);
+      if (timeCmp !== 0) return timeCmp;
+      return a.id - b.id;
+    });
+
+    return items;
+  }
+
+  getVersionNextSuggestions(
+    projectKey: string,
+    fromVersionName?: string | null,
+    preTag: PrereleaseTag = 'rc',
+  ): {
+    baseVersion: string | null;
+    phase: 'initial' | 'zero_major_dev' | 'stable_evolution';
+    suggestions: SemverSuggestion[];
+    healthIssues: VersionHealthIssue[];
+  } {
+    const versions = this.listVersions(projectKey, false);
+    const names = versions.map((v) => v.versionName);
+    const next = suggestNextVersions(names, fromVersionName, preTag);
+    const healthIssues = analyzeVersionHealth(versions);
+    return {
+      ...next,
+      healthIssues,
+    };
   }
 
   getVersionByName(projectId: number, versionName: string): Row {
@@ -329,12 +369,56 @@ export class PlatformService {
 
   createVersion(projectKey: string, input: CreateVersionInput): ReleaseVersionDTO {
     const project = this.getProjectByKey(projectKey);
+    const allExisting = this.listVersions(projectKey, false);
+    const existingNames = allExisting.map((v) => v.versionName);
+
+    let resolvedVersionName = (input.versionName ?? '').trim();
+    if (!resolvedVersionName && input.bumpType) {
+      const preTag = (input.preTag ?? 'rc') as PrereleaseTag;
+      const sug = suggestNextVersions(existingNames, input.parentVersionName, preTag);
+      const matched = sug.suggestions.find((s) => s.bumpType === input.bumpType);
+      resolvedVersionName =
+        matched?.versionName ?? bumpSemver(sug.baseVersion, input.bumpType, preTag);
+      const existingSet = new Set(existingNames);
+      let guard = 0;
+      while (existingSet.has(resolvedVersionName) && guard < 100) {
+        resolvedVersionName = bumpSemver(
+          resolvedVersionName,
+          input.bumpType === 'graduate' ? 'patch' : input.bumpType,
+          preTag,
+        );
+        guard += 1;
+      }
+    }
+
+    if (!resolvedVersionName) {
+      throw Object.assign(
+        new Error('请提供版本号 versionName 或递增类型 bumpType (patch | minor | major | prerelease | graduate)'),
+        { statusCode: 400 },
+      );
+    }
+
     const existing = this.db
       .prepare('SELECT id FROM release_versions WHERE project_id = ? AND version_name = ?')
-      .get(project.id, input.versionName) as Row | undefined;
+      .get(project.id, resolvedVersionName) as Row | undefined;
 
     if (existing) {
-      return this.listVersions(projectKey, true).find((v) => v.versionName === input.versionName)!;
+      return this.listVersions(projectKey, true).find((v) => v.versionName === resolvedVersionName)!;
+    }
+
+    const validation = validateVersionCandidate({
+      versionName: resolvedVersionName,
+      parentVersionName: input.parentVersionName ?? null,
+      existingVersionNames: existingNames,
+      allowNonStrict: !input.strictSemver,
+    });
+    if (!validation.valid) {
+      throw Object.assign(new Error(validation.error || '版本号不符合 SemVer 2.0.0 规范'), {
+        statusCode: 400,
+      });
+    }
+    if (input.strictSemver && validation.canonicalName) {
+      resolvedVersionName = validation.canonicalName;
     }
 
     let parentId: number | null = null;
@@ -353,7 +437,7 @@ export class PlatformService {
       )
       .run(
         project.id,
-        input.versionName,
+        resolvedVersionName,
         parentId,
         input.status ?? 'testing',
         input.gitBranch ?? project.defaultBranch ?? 'main',
@@ -362,6 +446,19 @@ export class PlatformService {
       );
 
     const newVersionId = Number(res.lastInsertRowid);
+
+    // Optional parent lifecycle closure to prevent old versions piling up in 'testing'
+    if (parentId !== null && input.previousVersionAction && input.previousVersionAction !== 'keep') {
+      const targetParentStatus: VersionStatus =
+        input.previousVersionAction === 'release' ? 'released' : 'archived';
+      this.db
+        .prepare(
+          `UPDATE release_versions
+           SET status = ?
+           WHERE id = ? AND status IN ('planning', 'testing')`,
+        )
+        .run(targetParentStatus, parentId);
+    }
 
     // Inherit baseline non-deprecated cases from parent version as 'regression'
     if (input.inheritScope !== false && parentId !== null) {
@@ -385,10 +482,56 @@ export class PlatformService {
     this.sse.publish({
       type: 'version:changed',
       projectKey,
-      versionName: input.versionName,
+      versionName: resolvedVersionName,
     });
 
     return this.listVersions(projectKey, true).find((v) => v.id === newVersionId)!;
+  }
+
+  updateVersion(
+    projectKey: string,
+    versionName: string,
+    input: UpdateVersionInput,
+  ): ReleaseVersionDTO {
+    const project = this.getProjectByKey(projectKey);
+    const version = this.getVersionByName(project.id, versionName);
+    const versionId = Number(version.id);
+
+    let finalVersionName = String(version.version_name);
+    if (input.newVersionName && input.newVersionName.trim() !== finalVersionName) {
+      const otherNames = this.listVersions(projectKey, false)
+        .filter((v) => v.id !== versionId)
+        .map((v) => v.versionName);
+      const check = validateVersionCandidate({
+        versionName: input.newVersionName,
+        existingVersionNames: otherNames,
+        allowNonStrict: input.strictSemver === false,
+      });
+      if (!check.valid) {
+        throw Object.assign(new Error(check.error || '新版本号不合法'), { statusCode: 400 });
+      }
+      finalVersionName =
+        input.strictSemver !== false && check.canonicalName
+          ? check.canonicalName
+          : input.newVersionName.trim();
+    }
+
+    const nextStatus = (input.status ?? String(version.status)) as VersionStatus;
+    const nextNotes =
+      input.releaseNotes !== undefined ? input.releaseNotes : String(version.release_notes ?? '');
+    const nextBranch =
+      input.gitBranch !== undefined ? input.gitBranch : String(version.git_branch ?? 'main');
+
+    this.db
+      .prepare(
+        `UPDATE release_versions
+         SET version_name = ?, status = ?, git_branch = ?, release_notes = ?
+         WHERE id = ?`,
+      )
+      .run(finalVersionName, nextStatus, nextBranch, nextNotes, versionId);
+
+    this.sse.publish({ type: 'version:changed', projectKey, versionName: finalVersionName });
+    return this.listVersions(projectKey, true).find((v) => v.id === versionId)!;
   }
 
   updateVersionStatus(
@@ -397,19 +540,67 @@ export class PlatformService {
     status: VersionStatus,
     releaseNotes?: string,
   ): ReleaseVersionDTO {
+    return this.updateVersion(projectKey, versionName, { status, releaseNotes });
+  }
+
+  batchUpdateVersionStatus(
+    projectKey: string,
+    versionNames: string[],
+    status: VersionStatus,
+  ): { updated: number; versions: ReleaseVersionDTO[] } {
+    const project = this.getProjectByKey(projectKey);
+    let updated = 0;
+    const stmt = this.db.prepare(
+      'UPDATE release_versions SET status = ? WHERE project_id = ? AND version_name = ?',
+    );
+    for (const vn of versionNames) {
+      const info = stmt.run(status, project.id, vn);
+      if (Number(info.changes ?? 0) > 0) updated += 1;
+    }
+    this.sse.publish({ type: 'version:changed', projectKey });
+    return { updated, versions: this.listVersions(projectKey, true) };
+  }
+
+  deleteVersion(projectKey: string, versionName: string): void {
     const project = this.getProjectByKey(projectKey);
     const version = this.getVersionByName(project.id, versionName);
-    if (releaseNotes !== undefined) {
-      this.db
-        .prepare('UPDATE release_versions SET status = ?, release_notes = ? WHERE id = ?')
-        .run(status, releaseNotes, Number(version.id));
-    } else {
-      this.db
-        .prepare('UPDATE release_versions SET status = ? WHERE id = ?')
-        .run(status, Number(version.id));
+    const versionId = Number(version.id);
+
+    const artifactRows = this.db
+      .prepare(
+        `SELECT ea.file_path
+         FROM evidence_artifacts ea
+         JOIN test_results tr ON tr.id = ea.result_id
+         JOIN test_runs r ON r.id = tr.run_id
+         WHERE r.release_version_id = ?`,
+      )
+      .all(versionId) as Array<{ file_path?: string }>;
+
+    const stepShotRows = this.db
+      .prepare(
+        `SELECT screenshot_path AS file_path FROM lifecycle_step_evidences
+         WHERE release_version_id = ? AND screenshot_path != ''`,
+      )
+      .all(versionId) as Array<{ file_path?: string }>;
+
+    // Detach any child versions referencing this version as parent_version_id
+    this.db
+      .prepare('UPDATE release_versions SET parent_version_id = NULL WHERE parent_version_id = ?')
+      .run(versionId);
+
+    this.db.prepare('DELETE FROM release_versions WHERE id = ?').run(versionId);
+
+    for (const row of [...artifactRows, ...stepShotRows]) {
+      if (row.file_path) {
+        try {
+          if (fs.existsSync(row.file_path)) fs.unlinkSync(row.file_path);
+        } catch {
+          // Ignore best-effort cleanup errors
+        }
+      }
     }
+
     this.sse.publish({ type: 'version:changed', projectKey, versionName });
-    return this.listVersions(projectKey, true).find((v) => v.id === Number(version.id))!;
   }
 
   // ==================== TEST CASES & VERSION SNAPSHOTS ====================

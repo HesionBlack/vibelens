@@ -135,11 +135,21 @@ vibelens status --json
   vibelens case coverage --version v1.1 --json
   \`\`\`
 
-## 3. 多版本迭代工作流规范
+## 3. 多版本迭代工作流规范（严格遵守 SemVer 2.0.0）
 
-1. **开启新功能迭代版本时**，必须基于上一稳定版本切出新版本测试计划（自动继承回归基线）：
+版本号必须遵循 **SemVer 2.0.0（\`vMAJOR.MINOR.PATCH[-prerelease]\`）**，严禁省略修订位（如 \`v0.1\`）或版本号倒退（如在 \`v1.0.0\` 之后切 \`v0.1\`）：
+- **\`0.y.z\`（孵化期）**：产品首次正式上线前使用 \`v0.1.0 → v0.2.0\` 迭代，达到 MVP 里程碑后升 \`v1.0.0\`；
+- **\`PATCH\`（\`+0.0.1\`）**：仅向下兼容的 Bug 修复、文案/样式微调、热修（\`v1.3.0 → v1.3.1\`）；
+- **\`MINOR\`（\`+0.1.0\`）**：向下兼容的新功能模块迭代（\`v1.3.0 → v1.4.0\`）；
+- **\`MAJOR\`（\`+1.0.0\`）**：不兼容重构、跨代升级或架构大版本（\`v1.4.0 → v2.0.0\`）；
+- **\`-rc.N\`（预发布）**：灰度提测候选版（\`v1.4.0-rc.1\`），验证通过后用 \`--bump graduate\` 晋升正式版 \`v1.4.0\`。
+
+1. **开启新功能迭代版本时**，先用 \`version next\` 查看推荐号，再用 \`--bump\` + \`--release-parent\` 切出新版本（自动继承回归基线，并收口上一版本状态，避免满屏滞留 \`testing\`）：
    \`\`\`bash
-   vibelens version create v1.1 --from v1.0 --branch feat/v1.1 --json
+   vibelens version next --json
+   vibelens version create --bump minor --from v1.3.0 --release-parent --notes "新增核心特性" --json
+   # 仅修 Bug 用 --bump patch；治理历史异常版本号用 version update / delete：
+   vibelens version update v0.1 --rename v0.1.0 --status archived --json
    \`\`\`
 2. **同步或升级测试用例时**，将用例整理为 JSON 数组并通过 CLI 写入（每条务必填写 \`designMethod\` 与 \`requirementRef\`）：
    \`\`\`bash
@@ -401,9 +411,10 @@ export function renderAlwaysOnAgentRules(): string {
 
 本仓库已接入本地 **VibeLens 全生命周期研发与测试可视化平台**（通过 \`vibelens\` CLI 通信，所有命令加 \`--json\`）。**无需等待用户手动粘贴提示词**，请按以下触发规则主动保持平台同步：
 
-1. **开始任何新需求或开发任务前**：
+1. **开始任何新需求或开发任务前（含 SemVer 2.0.0 版本规范）**：
    - 运行 \`vibelens lifecycle status --json\` 与 \`vibelens decision list --status pending --json\`。
    - 若存在待人类拍板的决策，先向用户确认，严禁盲猜。
+   - 开启新迭代时必须先运行 \`vibelens version next --json\`，按 **SemVer 2.0.0**（修 Bug 用 \`--bump patch\`，新功能用 \`--bump minor\`，大重构用 \`--bump major\`，孵化期用 \`0.y.z\`）配合 \`--release-parent\` 切版，禁止手造缺位版本号或倒退版本号。
 2. **需求定界 / 架构设计 / 遇歧义或 PRD-代码冲突时**：
    - 严禁脑补未在 PRD 中出现的业务规则；遇到歧义或冲突立即运行：
      \`vibelens decision create --stage <ideation|design|coding> --category <requirement|architecture|conflict> --title "<标题>" --context "<方案对比>" --recommend "<建议>" --json\`

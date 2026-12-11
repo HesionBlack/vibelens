@@ -257,7 +257,9 @@ projectCmd
   });
 
 // ==================== version ====================
-const versionCmd = program.command('version').description('多版本迭代管理（创建、继承基线、跨版本对比）');
+const versionCmd = program
+  .command('version')
+  .description('多版本迭代管理（SemVer 2.0.0 语义切版、状态治理、重命名与跨版本对比）');
 
 versionCmd
   .command('list')
@@ -265,48 +267,179 @@ versionCmd
   .action(async (opts: { json: boolean }) => {
     const ctx = getCtx();
     const key = requireProjectKey(ctx.projectKey);
-    const data = await ctx.client.get<{ items: Array<{ versionName: string; status: string; stats?: { overallPassRate: number; plannedTotal: number } }> }>(
-      `/api/v1/projects/${key}/versions`,
-    );
+    const data = await ctx.client.get<{
+      items: Array<{
+        versionName: string;
+        parentVersionName: string | null;
+        status: string;
+        stats?: { overallPassRate: number; plannedTotal: number };
+      }>;
+    }>(`/api/v1/projects/${key}/versions`);
     outputData(data, opts.json, () => {
-      for (const v of data.items) {
+      for (const v of [...data.items].reverse()) {
+        const parentStr = v.parentVersionName ? ` ← ${v.parentVersionName}` : '';
         console.log(
-          `${pc.bold(v.versionName)} [${v.status}] — 通过率 ${v.stats?.overallPassRate ?? 0}% (${v.stats?.plannedTotal ?? 0} 条计划用例)`,
+          `${pc.bold(v.versionName)}${pc.dim(parentStr)} [${v.status}] — 通过率 ${v.stats?.overallPassRate ?? 0}% (${v.stats?.plannedTotal ?? 0} 条计划用例)`,
         );
       }
     });
   });
 
 versionCmd
-  .command('create <versionName>')
-  .description('创建新迭代版本并可选继承父版本回归基线')
+  .command('next')
+  .description('按 SemVer 2.0.0 规范推荐下一个合法版本号（patch/minor/major/rc）并体检现有版本')
+  .option('--from <parentVersion>', '指定基线父版本（默认取最新 SemVer 版本）')
+  .option('--pre-tag <tag>', '预发布标签: rc | beta | alpha', 'rc')
+  .option('--json', 'JSON 输出', false)
+  .action(async (opts: { from?: string; preTag: string; json: boolean }) => {
+    const ctx = getCtx();
+    const key = requireProjectKey(ctx.projectKey);
+    const sp = new URLSearchParams();
+    if (opts.from) sp.set('from', opts.from);
+    if (opts.preTag) sp.set('preTag', opts.preTag);
+    const data = await ctx.client.get<{
+      baseVersion: string | null;
+      phase: string;
+      suggestions: Array<{
+        bumpType: string;
+        versionName: string;
+        label: string;
+        recommendedBranch: string;
+        recommended: boolean;
+      }>;
+      healthIssues: Array<{ severity: string; message: string }>;
+    }>(`/api/v1/projects/${key}/versions/next-suggestions?${sp.toString()}`);
+    outputData(data, opts.json, () => {
+      console.log(
+        pc.bold(`SemVer 2.0.0 下一版本建议 (基线: ${data.baseVersion ?? '首个版本'})`),
+      );
+      for (const s of data.suggestions) {
+        const mark = s.recommended ? pc.green('★') : ' ';
+        console.log(
+          ` ${mark} ${pc.cyan(s.versionName.padEnd(14))} ${s.label}  (${pc.dim(s.recommendedBranch)})`,
+        );
+      }
+      if (data.healthIssues.length > 0) {
+        console.log(pc.yellow('\n版本健康治理建议:'));
+        for (const h of data.healthIssues) {
+          console.log(`  - ${h.message}`);
+        }
+      }
+    });
+  });
+
+versionCmd
+  .command('create [versionName]')
+  .description('按 SemVer 2.0.0 创建新迭代版本（支持 --bump 自动推算与 --release-parent 自动收口父版本）')
+  .option('--bump <type>', '按变更语义自动推算版本号: patch | minor | major | prerelease | graduate')
+  .option('--pre-tag <tag>', '预发布标签: rc | beta | alpha', 'rc')
   .option('--from <parentVersion>', '父版本名称（继承其非废弃用例为 Regression 基线）')
+  .option('--release-parent', '切出新版本时同步将父版本标记为 released（推荐）', false)
+  .option('--archive-parent', '切出新版本时同步将父版本标记为 archived', false)
+  .option('--allow-non-semver', '允许非标准三段 SemVer 版本号（不推荐）', false)
   .option('--branch <gitBranch>', '关联 Git 分支')
   .option('--notes <releaseNotes>', '版本说明', '')
   .option('--json', 'JSON 输出', false)
   .action(
     async (
-      versionName: string,
-      opts: { from?: string; branch?: string; notes: string; json: boolean },
+      versionName: string | undefined,
+      opts: {
+        bump?: string;
+        preTag: string;
+        from?: string;
+        releaseParent: boolean;
+        archiveParent: boolean;
+        allowNonSemver: boolean;
+        branch?: string;
+        notes: string;
+        json: boolean;
+      },
     ) => {
       const ctx = getCtx();
       const key = requireProjectKey(ctx.projectKey);
       const git = detectGitInfo();
-      const created = await ctx.client.post(`/api/v1/projects/${key}/versions`, {
-        versionName,
-        parentVersionName: opts.from ?? null,
-        gitBranch: opts.branch || git.branch || 'main',
-        releaseNotes: opts.notes,
-        inheritScope: Boolean(opts.from),
-      });
+      const previousVersionAction = opts.releaseParent
+        ? 'release'
+        : opts.archiveParent
+          ? 'archive'
+          : 'keep';
+      const created = await ctx.client.post<{ versionName: string; parentVersionName?: string | null }>(
+        `/api/v1/projects/${key}/versions`,
+        {
+          versionName: versionName || undefined,
+          bumpType: opts.bump || undefined,
+          preTag: opts.preTag || 'rc',
+          parentVersionName: opts.from ?? null,
+          gitBranch: opts.branch || git.branch || 'main',
+          releaseNotes: opts.notes,
+          inheritScope: Boolean(opts.from),
+          previousVersionAction,
+          strictSemver: !opts.allowNonSemver,
+        },
+      );
       outputData(created, opts.json, () => {
         console.log(
-          pc.green(`✓ 已创建版本 ${versionName}`),
+          pc.green(`✓ 已创建版本 ${created.versionName}`),
           opts.from ? `(继承自 ${opts.from} 基线)` : '',
+          previousVersionAction === 'release' && opts.from
+            ? pc.dim(`，已将 ${opts.from} 标为 released`)
+            : '',
         );
       });
     },
   );
+
+versionCmd
+  .command('update <versionName>')
+  .description('更新版本生命周期状态、重命名规范化版本号或修改说明')
+  .option('--status <status>', '版本状态: planning | testing | released | archived')
+  .option('--rename <newVersionName>', '重命名/规范化版本号（遵循 SemVer 2.0.0，例如 v0.1 -> v0.1.0）')
+  .option('--notes <releaseNotes>', '更新版本说明')
+  .option('--branch <gitBranch>', '更新关联 Git 分支')
+  .option('--json', 'JSON 输出', false)
+  .action(
+    async (
+      versionName: string,
+      opts: { status?: string; rename?: string; notes?: string; branch?: string; json: boolean },
+    ) => {
+      const ctx = getCtx();
+      const key = requireProjectKey(ctx.projectKey);
+      const updated = await ctx.client.patch<{ versionName: string; status: string }>(
+        `/api/v1/projects/${key}/versions/${encodeURIComponent(versionName)}`,
+        {
+          ...(opts.status ? { status: opts.status } : {}),
+          ...(opts.rename ? { newVersionName: opts.rename } : {}),
+          ...(opts.notes !== undefined ? { releaseNotes: opts.notes } : {}),
+          ...(opts.branch !== undefined ? { gitBranch: opts.branch } : {}),
+          strictSemver: true,
+        },
+      );
+      outputData(updated, opts.json, () => {
+        console.log(pc.green(`✓ 已更新版本 ${updated.versionName} [${updated.status}]`));
+      });
+    },
+  );
+
+versionCmd
+  .command('delete <versionName>')
+  .description('删除误建或废弃的迭代版本')
+  .option('--yes', '确认永久删除', false)
+  .option('--json', 'JSON 输出', false)
+  .action(async (versionName: string, opts: { yes: boolean; json: boolean }) => {
+    const ctx = getCtx();
+    const key = requireProjectKey(ctx.projectKey);
+    if (!opts.yes) {
+      throw new Error(
+        `删除版本 "${versionName}" 将移除该版本的任务、计划与执行记录，请显式传入 --yes 确认`,
+      );
+    }
+    const res = await ctx.client.delete<{ ok: boolean; deletedVersionName: string }>(
+      `/api/v1/projects/${key}/versions/${encodeURIComponent(versionName)}`,
+    );
+    outputData(res, opts.json, () => {
+      console.log(pc.green(`✓ 已删除版本 ${versionName}`));
+    });
+  });
 
 versionCmd
   .command('diff <fromVersion> <toVersion>')

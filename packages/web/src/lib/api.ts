@@ -23,6 +23,7 @@ import type {
   MethodologyPolicy,
   ProjectDecisionDTO,
   ProjectDTO,
+  PrereleaseTag,
   QualityGateResultDTO,
   QualityGateRules,
   ReleaseReportDTO,
@@ -30,6 +31,7 @@ import type {
   ResolveDecisionInput,
   ReviewCaseInput,
   ScopeRole,
+  SemverSuggestion,
   TaskDetailDTO,
   TestCaseDTO,
   TestCaseVersionDTO,
@@ -38,10 +40,12 @@ import type {
   TriageUpdateInput,
   UpdateDevTaskInput,
   UpdateLifecycleStageInput,
+  UpdateVersionInput,
   UpsertDevTaskInput,
   UpsertFeatureInput,
   UpsertTestCaseInput,
   VersionEffectiveStats,
+  VersionHealthIssue,
   VersionStatus,
 } from '@vibelens/shared';
 
@@ -146,11 +150,30 @@ export const api = {
     request<{ items: ReleaseVersionDTO[] }>(`/api/v1/projects/${projectKey}/versions`).then(
       (r) => r.items,
     ),
+  getVersionNextSuggestions: (projectKey: string, from?: string, preTag?: PrereleaseTag) => {
+    const sp = new URLSearchParams();
+    if (from) sp.set('from', from);
+    if (preTag) sp.set('preTag', preTag);
+    return request<{
+      baseVersion: string | null;
+      phase: 'initial' | 'zero_major_dev' | 'stable_evolution';
+      suggestions: SemverSuggestion[];
+      healthIssues: VersionHealthIssue[];
+    }>(`/api/v1/projects/${projectKey}/versions/next-suggestions?${sp.toString()}`);
+  },
   createVersion: (projectKey: string, input: CreateVersionInput) =>
     request<ReleaseVersionDTO>(`/api/v1/projects/${projectKey}/versions`, {
       method: 'POST',
       body: JSON.stringify(input),
     }),
+  updateVersion: (projectKey: string, versionName: string, input: UpdateVersionInput) =>
+    request<ReleaseVersionDTO>(
+      `/api/v1/projects/${projectKey}/versions/${encodeURIComponent(versionName)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(input),
+      },
+    ),
   updateVersionStatus: (
     projectKey: string,
     versionName: string,
@@ -163,6 +186,23 @@ export const api = {
         method: 'PATCH',
         body: JSON.stringify({ status, ...(releaseNotes !== undefined ? { releaseNotes } : {}) }),
       },
+    ),
+  batchUpdateVersionStatus: (
+    projectKey: string,
+    versionNames: string[],
+    status: VersionStatus,
+  ) =>
+    request<{ updated: number; versions: ReleaseVersionDTO[] }>(
+      `/api/v1/projects/${projectKey}/versions/batch-status`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ versionNames, status }),
+      },
+    ),
+  deleteVersion: (projectKey: string, versionName: string) =>
+    request<{ ok: boolean; deletedVersionName: string }>(
+      `/api/v1/projects/${projectKey}/versions/${encodeURIComponent(versionName)}`,
+      { method: 'DELETE' },
     ),
   getVersionDiff: (projectKey: string, from: string, to: string) =>
     request<{

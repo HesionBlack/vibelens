@@ -196,4 +196,41 @@ describe('PlatformService multi-version & AI fix loop', () => {
     expect(tc1Row.cells[1].caseVersionNo).toBe(2);
     expect(tc1Row.cells[1].status).toBe('passed');
   });
+
+  it('sorts versions by SemVer 2.0.0, bumps semantically, releases parent, renames and deletes cleanly', () => {
+    service.createProject({ key: 'sv', name: 'SemVer App', description: '', repoPath: '', defaultBranch: 'main' });
+    service.createVersion('sv', { versionName: 'v1.0.0', status: 'testing', inheritScope: false });
+    // Even if an older version is inserted later, SemVer sort puts v0.1 before v1.0.0
+    service.createVersion('sv', { versionName: 'v0.1', status: 'testing', inheritScope: false });
+
+    expect(service.listVersions('sv', false).map((v) => v.versionName)).toEqual(['v0.1', 'v1.0.0']);
+
+    // Downgrade relative to parent must be rejected
+    expect(() =>
+      service.createVersion('sv', {
+        versionName: 'v0.9.0',
+        parentVersionName: 'v1.0.0',
+        strictSemver: true,
+      }),
+    ).toThrow(/必须高于/);
+
+    // Semantic bump minor with automatic parent closure -> v1.1.0 & v1.0.0 becomes released
+    const v11 = service.createVersion('sv', {
+      bumpType: 'minor',
+      parentVersionName: 'v1.0.0',
+      previousVersionAction: 'release',
+      strictSemver: true,
+    });
+    expect(v11.versionName).toBe('v1.1.0');
+    const v10After = service.listVersions('sv', false).find((v) => v.versionName === 'v1.0.0');
+    expect(v10After?.status).toBe('released');
+
+    // Rename non-strict v0.1 -> v0.1.0
+    const renamed = service.updateVersion('sv', 'v0.1', { newVersionName: 'v0.1.0' });
+    expect(renamed.versionName).toBe('v0.1.0');
+
+    // Delete v0.1.0 cleanly
+    service.deleteVersion('sv', 'v0.1.0');
+    expect(service.listVersions('sv', false).map((v) => v.versionName)).toEqual(['v1.0.0', 'v1.1.0']);
+  });
 });

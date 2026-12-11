@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -18,22 +18,26 @@ import {
   Plus,
   Rocket,
   Settings,
+  SlidersHorizontal,
   Sparkles,
   Sun,
   TerminalSquare,
   Trash2,
 } from 'lucide-react';
+import { analyzeVersionHealth, isStrictSemver } from '@vibelens/shared';
 import { useWorkspace } from '@/context/WorkspaceContext';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
+  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
@@ -45,6 +49,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import {
+  CutVersionDialog,
+  ManageVersionsDialog,
+  VERSION_STATUS_META,
+} from '@/components/biz/VersionDialogs';
 
 const NAV_GROUPS = [
   {
@@ -108,10 +117,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [deleteConfirmInput, setDeleteConfirmInput] = useState('');
 
   const [newVerOpen, setNewVerOpen] = useState(false);
-  const [verNameInput, setVerNameInput] = useState('');
-  const [parentVerInput, setParentVerInput] = useState<string>('__none__');
-  const [verBranchInput, setVerBranchInput] = useState('main');
-  const [verNotesInput, setVerNotesInput] = useState('');
+  const [manageVerOpen, setManageVerOpen] = useState(false);
+
+  // SemVer descending groups for crisp human-friendly version selector
+  const versionGroups = useMemo(() => {
+    const desc = [...versions].reverse();
+    return {
+      active: desc.filter((v) => v.status === 'testing' || v.status === 'planning'),
+      released: desc.filter((v) => v.status === 'released'),
+      archived: desc.filter((v) => v.status === 'archived'),
+    };
+  }, [versions]);
+
+  const versionHealthIssues = useMemo(() => analyzeVersionHealth(versions), [versions]);
 
   const createProjectMutation = useMutation({
     mutationFn: () =>
@@ -143,24 +161,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         setVersionName('');
       }
       qc.invalidateQueries();
-    },
-  });
-
-  const createVersionMutation = useMutation({
-    mutationFn: () =>
-      api.createVersion(projectKey, {
-        versionName: verNameInput.trim(),
-        parentVersionName: parentVerInput === '__none__' ? null : parentVerInput,
-        gitBranch: verBranchInput.trim() || 'main',
-        releaseNotes: verNotesInput.trim(),
-        inheritScope: parentVerInput !== '__none__',
-      }),
-    onSuccess: (v) => {
-      qc.invalidateQueries();
-      setVersionName(v.versionName);
-      setNewVerOpen(false);
-      setVerNameInput('');
-      setVerNotesInput('');
     },
   });
 
@@ -272,31 +272,108 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div className="flex items-center gap-1.5">
               <GitBranch className="size-3.5 text-muted-foreground" />
               <Select value={versionName} onValueChange={setVersionName}>
-                <SelectTrigger className="w-40 font-mono">
+                <SelectTrigger className="w-44 font-mono">
                   <SelectValue placeholder="选择迭代版本" />
                 </SelectTrigger>
                 <SelectContent>
-                  {versions.map((v) => (
-                    <SelectItem key={v.versionName} value={v.versionName}>
-                      <span className="font-mono">{v.versionName}</span>
-                      <span className="ml-1.5 text-[10px] text-muted-foreground">
-                        ({v.status})
-                      </span>
-                    </SelectItem>
-                  ))}
+                  {versionGroups.active.length > 0 && (
+                    <SelectGroup>
+                      <SelectLabel>活跃迭代（SemVer 最新置顶）</SelectLabel>
+                      {versionGroups.active.map((v) => (
+                        <SelectItem key={v.versionName} value={v.versionName}>
+                          <span className="inline-flex items-center gap-1.5">
+                            <span
+                              className={cn(
+                                'size-1.5 rounded-full shrink-0',
+                                VERSION_STATUS_META[v.status].dotClass,
+                              )}
+                            />
+                            <span className="font-mono font-medium">{v.versionName}</span>
+                            <span className="text-[10px] text-muted-foreground">
+                              {VERSION_STATUS_META[v.status].label}
+                            </span>
+                            {!isStrictSemver(v.versionName) && (
+                              <span className="rounded bg-amber-500/15 px-1 text-[9px] text-amber-700 dark:text-amber-300">
+                                非标
+                              </span>
+                            )}
+                          </span>
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  )}
+                  {versionGroups.active.length > 0 && versionGroups.released.length > 0 && (
+                    <SelectSeparator />
+                  )}
+                  {versionGroups.released.length > 0 && (
+                    <SelectGroup>
+                      <SelectLabel>已发布基线</SelectLabel>
+                      {versionGroups.released.map((v) => (
+                        <SelectItem key={v.versionName} value={v.versionName}>
+                          <span className="inline-flex items-center gap-1.5">
+                            <span
+                              className={cn(
+                                'size-1.5 rounded-full shrink-0',
+                                VERSION_STATUS_META[v.status].dotClass,
+                              )}
+                            />
+                            <span className="font-mono">{v.versionName}</span>
+                            <span className="text-[10px] text-muted-foreground">已发布</span>
+                          </span>
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  )}
+                  {(versionGroups.active.length > 0 || versionGroups.released.length > 0) &&
+                    versionGroups.archived.length > 0 && <SelectSeparator />}
+                  {versionGroups.archived.length > 0 && (
+                    <SelectGroup>
+                      <SelectLabel>已归档历史</SelectLabel>
+                      {versionGroups.archived.map((v) => (
+                        <SelectItem key={v.versionName} value={v.versionName}>
+                          <span className="inline-flex items-center gap-1.5 opacity-75">
+                            <span
+                              className={cn(
+                                'size-1.5 rounded-full shrink-0',
+                                VERSION_STATUS_META[v.status].dotClass,
+                              )}
+                            />
+                            <span className="font-mono">{v.versionName}</span>
+                            <span className="text-[10px] text-muted-foreground">已归档</span>
+                          </span>
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  )}
                 </SelectContent>
               </Select>
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => {
-                  setParentVerInput(versionName || '__none__');
-                  setNewVerOpen(true);
-                }}
+                onClick={() => setNewVerOpen(true)}
+                disabled={!projectKey}
               >
                 <Layers className="size-3.5" />
                 切出新版本
               </Button>
+              {projectKey && versions.length > 0 && (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="relative text-muted-foreground hover:text-foreground"
+                  title={
+                    versionHealthIssues.length > 0
+                      ? `版本管理与规范治理（${versionHealthIssues.length} 项建议）`
+                      : '版本管理与规范治理'
+                  }
+                  onClick={() => setManageVerOpen(true)}
+                >
+                  <SlidersHorizontal className="size-3.5" />
+                  {versionHealthIssues.length > 0 && (
+                    <span className="absolute right-1 top-1 size-2 rounded-full bg-amber-500 ring-2 ring-card" />
+                  )}
+                </Button>
+              )}
             </div>
           </div>
 
@@ -446,70 +523,25 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </DialogContent>
       </Dialog>
 
-      {/* Cut New Version Dialog */}
-      <Dialog open={newVerOpen} onOpenChange={setNewVerOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>切出新迭代版本（多版本继承）</DialogTitle>
-            <DialogDescription>
-              选择父版本后，系统会自动将父版本中所有非废弃用例继承为新版本的「回归（Regression）」基线。
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-3">
-            <div className="space-y-1">
-              <label className="text-xs font-medium">新版本号</label>
-              <Input
-                placeholder="例如: v1.3.0"
-                value={verNameInput}
-                onChange={(e) => setVerNameInput(e.target.value)}
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs font-medium">继承自基线版本</label>
-              <Select value={parentVerInput} onValueChange={setParentVerInput}>
-                <SelectTrigger className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="__none__">空白版本（不继承）</SelectItem>
-                  {versions.map((v) => (
-                    <SelectItem key={v.versionName} value={v.versionName}>
-                      {v.versionName}（自动继承为 Regression 基线）
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs font-medium">Git 分支</label>
-              <Input
-                placeholder="例如: feat/v1.3"
-                value={verBranchInput}
-                onChange={(e) => setVerBranchInput(e.target.value)}
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs font-medium">版本变更说明</label>
-              <Textarea
-                placeholder="简述本版本迭代的核心功能与重点测试范围..."
-                value={verNotesInput}
-                onChange={(e) => setVerNotesInput(e.target.value)}
-              />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setNewVerOpen(false)}>
-              取消
-            </Button>
-            <Button
-              onClick={() => createVersionMutation.mutate()}
-              disabled={!verNameInput.trim() || createVersionMutation.isPending}
-            >
-              创建并继承基线
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {/* SemVer 2.0.0 Cut New Version Wizard */}
+      <CutVersionDialog
+        open={newVerOpen}
+        onOpenChange={setNewVerOpen}
+        projectKey={projectKey}
+        versions={versions}
+        activeVersionName={versionName}
+        onCreated={setVersionName}
+      />
+
+      {/* Version Lifecycle & SemVer Governance Dialog */}
+      <ManageVersionsDialog
+        open={manageVerOpen}
+        onOpenChange={setManageVerOpen}
+        projectKey={projectKey}
+        versions={versions}
+        activeVersionName={versionName}
+        onSelectVersion={setVersionName}
+      />
     </div>
   );
 }

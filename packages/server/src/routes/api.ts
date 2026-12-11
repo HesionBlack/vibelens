@@ -19,6 +19,7 @@ import {
   TriageUpdateInputSchema,
   UpdateDevTaskInputSchema,
   UpdateLifecycleStageInputSchema,
+  UpdateVersionInputSchema,
   UpsertDevTaskInputSchema,
   UpsertFeatureInputSchema,
   UpsertTestCaseInputSchema,
@@ -120,6 +121,27 @@ export function registerApiRoutes(
     return { items: service.listVersions(projectKey, true) };
   });
 
+  app.get('/api/v1/projects/:projectKey/versions/next-suggestions', async (req) => {
+    const { projectKey } = req.params as { projectKey: string };
+    const { from, preTag } = req.query as { from?: string; preTag?: 'alpha' | 'beta' | 'rc' };
+    return service.getVersionNextSuggestions(
+      projectKey,
+      from || undefined,
+      preTag === 'alpha' || preTag === 'beta' || preTag === 'rc' ? preTag : 'rc',
+    );
+  });
+
+  app.post('/api/v1/projects/:projectKey/versions/batch-status', async (req) => {
+    const { projectKey } = req.params as { projectKey: string };
+    const body = z
+      .object({
+        versionNames: z.array(z.string().min(1)).min(1),
+        status: VersionStatusSchema,
+      })
+      .parse(req.body);
+    return service.batchUpdateVersionStatus(projectKey, body.versionNames, body.status);
+  });
+
   app.post('/api/v1/projects/:projectKey/versions', async (req, reply) => {
     const { projectKey } = req.params as { projectKey: string };
     const input = CreateVersionInputSchema.parse(req.body);
@@ -131,31 +153,21 @@ export function registerApiRoutes(
       projectKey: string;
       versionName: string;
     };
-    const body = z
-      .object({
-        status: VersionStatusSchema,
-        releaseNotes: z.string().optional(),
-      })
-      .parse(req.body);
-    const updated = service.updateVersionStatus(
-      projectKey,
-      versionName,
-      body.status,
-      body.releaseNotes,
-    );
+    const body = UpdateVersionInputSchema.parse(req.body);
+    const updated = service.updateVersion(projectKey, versionName, body);
     if (body.status === 'released') {
       try {
         lifecycle.updateStage(projectKey, 'release', {
-          versionName,
+          versionName: updated.versionName,
           status: 'completed',
           updatedBy: 'human',
         });
         lifecycle.recordEvent(projectKey, {
-          versionName,
+          versionName: updated.versionName,
           eventType: 'version_released',
           stageId: 'release',
           actor: 'human',
-          title: `版本 ${versionName} 正式验收发布`,
+          title: `版本 ${updated.versionName} 正式验收发布`,
           detail: body.releaseNotes || '人类已完成交付检查并标记为 Released',
         });
       } catch {
@@ -163,6 +175,15 @@ export function registerApiRoutes(
       }
     }
     return updated;
+  });
+
+  app.delete('/api/v1/projects/:projectKey/versions/:versionName', async (req) => {
+    const { projectKey, versionName } = req.params as {
+      projectKey: string;
+      versionName: string;
+    };
+    service.deleteVersion(projectKey, versionName);
+    return { ok: true, deletedVersionName: versionName };
   });
 
   app.get('/api/v1/projects/:projectKey/versions-diff', async (req) => {

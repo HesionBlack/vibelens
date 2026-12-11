@@ -348,15 +348,39 @@ export const UpsertFeatureInputSchema = z.object({
 });
 export type UpsertFeatureInput = z.input<typeof UpsertFeatureInputSchema>;
 
+export const SemverBumpTypeSchema = z.enum([
+  'patch',
+  'minor',
+  'major',
+  'prerelease',
+  'graduate',
+]);
+export const PrereleaseTagSchema = z.enum(['alpha', 'beta', 'rc']);
+export const PreviousVersionActionSchema = z.enum(['keep', 'release', 'archive']);
+export type PreviousVersionAction = z.infer<typeof PreviousVersionActionSchema>;
+
 export const CreateVersionInputSchema = z.object({
-  versionName: z.string().min(1).max(64),
+  versionName: z.string().max(64).optional(),
+  bumpType: SemverBumpTypeSchema.optional(),
+  preTag: PrereleaseTagSchema.optional().default('rc'),
   parentVersionName: z.string().nullable().optional(),
   status: VersionStatusSchema.optional().default('testing'),
+  previousVersionAction: PreviousVersionActionSchema.optional().default('keep'),
+  strictSemver: z.boolean().optional().default(false),
   gitBranch: z.string().max(120).optional().default('main'),
   releaseNotes: z.string().max(4000).optional().default(''),
   inheritScope: z.boolean().optional().default(true),
 });
 export type CreateVersionInput = z.input<typeof CreateVersionInputSchema>;
+
+export const UpdateVersionInputSchema = z.object({
+  status: VersionStatusSchema.optional(),
+  newVersionName: z.string().min(1).max(64).optional(),
+  gitBranch: z.string().max(120).optional(),
+  releaseNotes: z.string().max(4000).optional(),
+  strictSemver: z.boolean().optional().default(true),
+});
+export type UpdateVersionInput = z.input<typeof UpdateVersionInputSchema>;
 
 export const UpsertTestCaseInputSchema = z.object({
   caseKey: z.string().min(1).max(64),
