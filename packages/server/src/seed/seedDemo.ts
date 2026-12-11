@@ -66,7 +66,7 @@ export function seedDemoProject(service: PlatformService, force = false): {
     name: '极光 AI 电商履约系统 (Demo)',
     description:
       '演示项目：完整展示 AI 驱动研发系统跨 v1.0.0 → v1.1.0 → v1.2.0 多版本迭代的用例演进、Partial Run 局部重跑、失败聚类与 AI Fix Packet 闭环。',
-    repoPath: 'E:\\AiPrj\\aiworkspace\\aurora-commerce',
+    repoPath: './examples/aurora-commerce',
     defaultBranch: 'main',
   });
 

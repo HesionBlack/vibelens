@@ -2,7 +2,31 @@
   "name": "vibelens-monorepo",
   "version": "1.0.0",
   "private": true,
-  "description": "VibeLens - Local-first VibeCoding full-lifecycle tracking & AI testing visualization platform",
+  "license": "MIT",
+  "description": "VibeLens - Local-first VibeCoding full-lifecycle tracking & AI testing visualization platform for Claude Code, Cursor, Codex & Antigravity",
+  "homepage": "https://github.com/HesionBlack/vibelens#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/HesionBlack/vibelens.git"
+  },
+  "bugs": {
+    "url": "https://github.com/HesionBlack/vibelens/issues"
+  },
+  "keywords": [
+    "vibe-coding",
+    "ai-testing",
+    "test-management",
+    "testing-dashboard",
+    "claude-code",
+    "cursor",
+    "codex",
+    "playwright",
+    "vitest",
+    "local-first",
+    "sqlite",
+    "shadcn-ui",
+    "devtools"
+  ],
   "packageManager": "pnpm@10.19.0",
   "engines": {
     "node": ">=22.5.0"
