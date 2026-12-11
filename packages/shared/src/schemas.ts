@@ -557,6 +557,9 @@ export interface TestCaseDTO {
   effectiveStatus?: ResultStatus | 'untested';
   lastDurationMs?: number | null;
   lastRunId?: number | null;
+  lastResultId?: number | null;
+  lastEnvironment?: string | null;
+  artifactCount?: number;
 }
 
 export interface RunSummaryStats {

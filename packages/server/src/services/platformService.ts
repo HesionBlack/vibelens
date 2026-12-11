@@ -636,8 +636,9 @@ export class PlatformService {
 
     const effectiveMap = new Map<
       number,
-      { status: ResultStatus; durationMs: number; runId: number; resultId: number }
+      { status: ResultStatus; durationMs: number; runId: number; resultId: number; environment: string }
     >();
+    const artifactCountMap = new Map<number, number>();
     const planMap = new Map<number, { scopeRole: ScopeRole; planVersionNo: number }>();
 
     if (versionId !== null) {
@@ -657,13 +658,32 @@ export class PlatformService {
       }
 
       const effRows = this.getEffectiveResultsRows(versionId);
+      const resultIds: number[] = [];
       for (const e of effRows) {
+        const resultId = Number(e.id);
+        resultIds.push(resultId);
         effectiveMap.set(Number(e.case_id), {
           status: String(e.status) as ResultStatus,
           durationMs: Number(e.duration_ms ?? 0),
           runId: Number(e.run_id),
-          resultId: Number(e.id),
+          resultId,
+          environment: String(e.environment ?? 'local'),
         });
+      }
+
+      if (resultIds.length > 0) {
+        const placeholders = resultIds.map(() => '?').join(',');
+        const cntRows = this.db
+          .prepare(
+            `SELECT result_id, COUNT(*) AS cnt
+             FROM evidence_artifacts
+             WHERE result_id IN (${placeholders})
+             GROUP BY result_id`,
+          )
+          .all(...resultIds) as Row[];
+        for (const cr of cntRows) {
+          artifactCountMap.set(Number(cr.result_id), Number(cr.cnt ?? 0));
+        }
       }
     }
 
@@ -728,6 +748,9 @@ export class PlatformService {
         effectiveStatus: versionId !== null ? eff?.status ?? 'untested' : undefined,
         lastDurationMs: eff?.durationMs ?? null,
         lastRunId: eff?.runId ?? null,
+        lastResultId: eff?.resultId ?? null,
+        lastEnvironment: eff?.environment ?? null,
+        artifactCount: eff ? (artifactCountMap.get(eff.resultId) ?? 0) : 0,
       };
     });
 

@@ -1,5 +1,6 @@
 import type {
   DevTaskDTO,
+  FeatureDTO,
   LifecycleOverviewDTO,
   LifecycleStageStatus,
   ModuleDeliverySummaryDTO,
@@ -11,6 +12,7 @@ import type {
   VersionStatus,
 } from '@vibelens/shared';
 import type { DashboardResponse } from '@/lib/api';
+import { formatDuration } from '@/lib/utils';
 import type { MindMapStatusTone, MindMapTreeNode } from './mindmapLayout';
 
 export type MindMapPerspective = 'panorama' | 'modules' | 'versions';
@@ -19,6 +21,7 @@ export interface MindMapDataInput {
   project?: ProjectDTO;
   versionName: string;
   versions: ReleaseVersionDTO[];
+  features?: FeatureDTO[];
   overview?: LifecycleOverviewDTO;
   dashboard?: DashboardResponse;
   tasks: DevTaskDTO[];
@@ -81,11 +84,20 @@ function caseStatusTone(status?: TestCaseDTO['effectiveStatus']): {
 
 function buildCaseNode(tc: TestCaseDTO, prefix: string): MindMapTreeNode {
   const st = caseStatusTone(tc.effectiveStatus);
+  const stepCount = tc.latestVersion.steps?.length ?? 0;
+  const artCount = tc.artifactCount ?? 0;
+  const subParts = [tc.caseKey, tc.priority, tc.caseType.toUpperCase()];
+  if (tc.lastDurationMs != null && tc.effectiveStatus && tc.effectiveStatus !== 'untested') {
+    subParts.push(formatDuration(tc.lastDurationMs));
+  }
+  if (stepCount > 0) {
+    subParts.push(`${stepCount} 步动作`);
+  }
   return {
     id: `${prefix}:case:${tc.caseKey}`,
     kind: 'case',
     title: tc.latestVersion.title,
-    subtitle: `${tc.caseKey} · ${tc.priority} · ${tc.caseType.toUpperCase()}`,
+    subtitle: subParts.join(' · '),
     tone: st.tone,
     countBadge: st.label,
     meta: {
@@ -93,16 +105,23 @@ function buildCaseNode(tc: TestCaseDTO, prefix: string): MindMapTreeNode {
       badgeText: `${tc.priority} ${st.label}`,
       description: tc.latestVersion.expectedResult || tc.requirementRef || '暂无预期结果说明',
       isRisk: st.isRisk || tc.isStale || tc.reviewStatus === 'needs_human',
+      caseKey: tc.caseKey,
+      lastResultId: tc.lastResultId ?? null,
+      artifactCount: artCount,
+      hasVisualEvidence: artCount > 0,
       fields: [
-        { label: '所属模块', value: `${tc.featureName} (${tc.featureKey})` },
-        { label: '执行状态', value: st.label },
+        { label: '所属功能', value: `${tc.featureName} (${tc.featureKey})` },
+        { label: '测试情况', value: st.label },
+        ...(tc.lastDurationMs != null
+          ? [{ label: '最近耗时', value: formatDuration(tc.lastDurationMs) }]
+          : []),
+        ...(tc.lastEnvironment ? [{ label: '执行环境', value: tc.lastEnvironment }] : []),
         { label: '优先级 / 类型', value: `${tc.priority} · ${tc.caseType.toUpperCase()}` },
-        { label: '审核状态', value: tc.reviewStatus },
-        { label: '质量分', value: `${tc.qualityScore} 分` },
+        { label: '动作步骤 / 画面', value: `${stepCount} 步 · ${artCount} 份画面` },
         ...(tc.requirementRef ? [{ label: '需求锚点', value: tc.requirementRef }] : []),
         ...(tc.automationRef ? [{ label: '自动化脚本', value: tc.automationRef }] : []),
       ],
-      targetPath: '/cases',
+      targetPath: `/cases?feature=${encodeURIComponent(tc.featureKey)}`,
       targetLabel: '前往测试用例库查看',
     },
   };
@@ -139,7 +158,209 @@ function buildTaskNode(task: DevTaskDTO, prefix: string): MindMapTreeNode {
   };
 }
 
-function buildModuleNode(
+interface DomainBucket {
+  domainKey: string;
+  domainName: string;
+  description: string;
+  order: number;
+  modules: ModuleDeliverySummaryDTO[];
+}
+
+const DOMAIN_RULES: Array<{
+  key: string;
+  name: string;
+  desc: string;
+  order: number;
+  matchKey: (m: ModuleDeliverySummaryDTO) => boolean;
+  matchKeyword: (m: ModuleDeliverySummaryDTO) => boolean;
+}> = [
+  {
+    key: 'ai-creation-compliance',
+    name: 'AI 创作与合规体系',
+    desc: 'AI 员工内容生成、作品库版本追溯、两层合规检测与发布留痕 Hash 链',
+    order: 1,
+    matchKey: (m) => /^F0[356]-/i.test(m.featureKey),
+    matchKeyword: (m) =>
+      /(AI\s*员工|创作|合规|作品库|留痕|agent|compliance|works|prompt)/i.test(
+        `${m.featureKey} ${m.featureName}`,
+      ),
+  },
+  {
+    key: 'account-team',
+    name: '账号与团队协同',
+    desc: '登录鉴权、冷启动画像、个人资料与消息、团队邀请成员及权限设置',
+    order: 2,
+    matchKey: (m) => /^F0[12]-/i.test(m.featureKey),
+    matchKeyword: (m) =>
+      /(账号|登录|认证|成员|邀请|个人资料|消息中心|auth|user|rbac|profile)/i.test(
+        `${m.featureKey} ${m.featureName}`,
+      ),
+  },
+  {
+    key: 'credits-commerce',
+    name: '积分与商业化交易',
+    desc: '积分批次冻结/结算账本、会员定价套餐、支付回调幂等与电子开票',
+    order: 3,
+    matchKey: (m) => /^F0[78]-/i.test(m.featureKey),
+    matchKeyword: (m) =>
+      /(积分|会员|定价|支付|订单|开票|交易|商城|checkout|pricing|payment|billing|credit|order)/i.test(
+        `${m.featureKey} ${m.featureName}`,
+      ),
+  },
+  {
+    key: 'materials-growth',
+    name: '素材经营与客户增长',
+    desc: '今日素材画像改写、团队素材下发撤回、客户档案跟进、我的思维与团队数据看板',
+    order: 4,
+    matchKey: (m) => /^(F09|F10|F11|F12|F14|F15)-/i.test(m.featureKey),
+    matchKeyword: (m) =>
+      /(素材|客户|数据看板|思维|跟进|增长|crm|material|customer|dashboard|mind)/i.test(
+        `${m.featureKey} ${m.featureName}`,
+      ),
+  },
+  {
+    key: 'admin-backoffice',
+    name: '运营后台管理',
+    desc: '独立运营门户、应用配置灰度回滚、违禁词库回归门禁、用户/订单运营与只读审计',
+    order: 5,
+    matchKey: (m) => /^F13-/i.test(m.featureKey),
+    matchKeyword: (m) =>
+      /(运营|后台|排期|词库|申诉|成本看板|审计|admin|ops|backoffice)/i.test(
+        `${m.featureKey} ${m.featureName}`,
+      ),
+  },
+  {
+    key: 'observability-infra',
+    name: '可观测性与基础设施',
+    desc: '结构化脱敏日志、运行埋点、错误兜底与系统可观测调试能力',
+    order: 6,
+    matchKey: (m) => /^F16-/i.test(m.featureKey),
+    matchKeyword: (m) =>
+      /(日志|可观测|监控|基础|observability|log|monitor|infra)/i.test(
+        `${m.featureKey} ${m.featureName}`,
+      ),
+  },
+  {
+    key: 'auto-discovered',
+    name: '待归类 / 自动发现',
+    desc: '自动化测试上报时自动发现、待人工归类到业务模块的草案用例',
+    order: 99,
+    matchKey: (m) => /^FEAT-AUTO$/i.test(m.featureKey),
+    matchKeyword: (m) => /自动发现/.test(m.featureName),
+  },
+];
+
+// Keyword fallback checks admin/backoffice & auto-discovered before generic domain terms
+const KEYWORD_FALLBACK_ORDER = [
+  'auto-discovered',
+  'admin-backoffice',
+  'materials-growth',
+  'ai-creation-compliance',
+  'credits-commerce',
+  'account-team',
+  'observability-infra',
+];
+
+function groupModulesIntoDomains(
+  modules: ModuleDeliverySummaryDTO[],
+  features: FeatureDTO[] = [],
+): DomainBucket[] {
+  if (modules.length === 0) return [];
+
+  // Priority 1: Explicit parentId hierarchy configured on features
+  const featureById = new Map(features.map((f) => [f.id, f]));
+  const featureByKey = new Map(features.map((f) => [f.featureKey, f]));
+  const hasExplicitHierarchy = features.some((f) => f.parentId !== null && featureById.has(f.parentId));
+
+  if (hasExplicitHierarchy) {
+    const map = new Map<string, DomainBucket>();
+    for (const m of modules) {
+      const f = featureByKey.get(m.featureKey);
+      const parent = f?.parentId ? featureById.get(f.parentId) : null;
+      const key = parent ? parent.featureKey : 'core-modules';
+      const name = parent ? parent.name : '核心业务大模块';
+      const desc = parent ? parent.description : '顶层核心功能模块汇总';
+      const order = parent ? parent.sortOrder : 50;
+      const bucket = map.get(key) ?? {
+        domainKey: key,
+        domainName: name,
+        description: desc,
+        order,
+        modules: [],
+      };
+      bucket.modules.push(m);
+      map.set(key, bucket);
+    }
+    return Array.from(map.values()).sort((a, b) => a.order - b.order);
+  }
+
+  // Priority 2: Smart domain grouping (Pass 1: explicit feature key -> Pass 2: prioritized keyword fallback)
+  const bucketMap = new Map<string, DomainBucket>();
+  const unmatched: ModuleDeliverySummaryDTO[] = [];
+  const rulesByKey = new Map(DOMAIN_RULES.map((r) => [r.key, r]));
+  const keywordRules = KEYWORD_FALLBACK_ORDER.map((k) => rulesByKey.get(k)).filter(
+    (r): r is (typeof DOMAIN_RULES)[number] => Boolean(r),
+  );
+
+  for (const m of modules) {
+    const matched =
+      DOMAIN_RULES.find((r) => r.matchKey(m)) ?? keywordRules.find((r) => r.matchKeyword(m));
+    if (matched) {
+      const bucket = bucketMap.get(matched.key) ?? {
+        domainKey: matched.key,
+        domainName: matched.name,
+        description: matched.desc,
+        order: matched.order,
+        modules: [],
+      };
+      bucket.modules.push(m);
+      bucketMap.set(matched.key, bucket);
+    } else {
+      unmatched.push(m);
+    }
+  }
+
+  if (unmatched.length > 0) {
+    // Group unmatched modules sharing a common key prefix (e.g. "API-*") when >= 2
+    const prefixCounts = new Map<string, ModuleDeliverySummaryDTO[]>();
+    for (const m of unmatched) {
+      const prefix = m.featureKey.split(/[-_]/)[0] || 'CORE';
+      const arr = prefixCounts.get(prefix) ?? [];
+      arr.push(m);
+      prefixCounts.set(prefix, arr);
+    }
+    const leftovers: ModuleDeliverySummaryDTO[] = [];
+    for (const [prefix, list] of prefixCounts.entries()) {
+      if (list.length >= 2) {
+        bucketMap.set(`prefix-${prefix}`, {
+          domainKey: `prefix-${prefix}`,
+          domainName: `${prefix} 功能域`,
+          description: `按模块前缀 ${prefix} 自动聚合的 ${list.length} 项下属功能`,
+          order: 40,
+          modules: list,
+        });
+      } else {
+        leftovers.push(...list);
+      }
+    }
+    if (leftovers.length > 0) {
+      bucketMap.set('core-other', {
+        domainKey: 'core-other',
+        domainName: '其他核心功能',
+        description: '项目其他独立功能模块',
+        order: 60,
+        modules: leftovers,
+      });
+    }
+  }
+
+  return Array.from(bucketMap.values()).sort((a, b) => a.order - b.order);
+}
+
+/**
+ * Build a Sub-Feature node whose direct children are its Test Cases (with live execution status).
+ */
+function buildFeatureWithCasesNode(
   mod: ModuleDeliverySummaryDTO,
   moduleTasks: DevTaskDTO[],
   moduleCases: TestCaseDTO[],
@@ -147,111 +368,199 @@ function buildModuleNode(
   defaultCollapsed = true,
 ): MindMapTreeNode {
   const readiness = MODULE_READINESS_META[mod.readiness];
-  const children: MindMapTreeNode[] = [];
 
-  if (moduleTasks.length > 0) {
-    children.push({
-      id: `${prefix}:mod:${mod.featureKey}:tasks`,
-      kind: 'group',
-      title: '关联开发任务',
-      subtitle: `已完成 ${mod.tasksDone}/${mod.tasksTotal}${mod.tasksBlocked > 0 ? ` · ${mod.tasksBlocked} 阻塞` : ''}`,
-      tone:
-        mod.tasksBlocked > 0
-          ? 'danger'
-          : mod.tasksDone === mod.tasksTotal
-            ? 'success'
-            : 'progress',
-      countBadge: `${moduleTasks.length}`,
-      meta: {
-        defaultCollapsed: moduleTasks.length > 4 && mod.tasksBlocked === 0,
-        isRisk: mod.tasksBlocked > 0,
-        targetPath: '/tasks',
-        targetLabel: '前往任务看板',
-      },
-      children: moduleTasks.map((t) => buildTaskNode(t, `${prefix}:mod:${mod.featureKey}`)),
-    });
+  // Order cases: failed/blocked -> flaky/untested -> passed
+  const failedCases = moduleCases.filter(
+    (c) => c.effectiveStatus === 'failed' || c.effectiveStatus === 'blocked',
+  );
+  const attentionCases = moduleCases.filter(
+    (c) => c.effectiveStatus === 'flaky' || !c.effectiveStatus || c.effectiveStatus === 'untested',
+  );
+  const passedCases = moduleCases.filter(
+    (c) => c.effectiveStatus === 'passed' || c.effectiveStatus === 'skipped',
+  );
+  const sortedCases = [...failedCases, ...attentionCases, ...passedCases];
+
+  const visualCaseCount = moduleCases.filter((c) => (c.artifactCount ?? 0) > 0).length;
+
+  const caseNodes: MindMapTreeNode[] =
+    sortedCases.length > 0
+      ? sortedCases.map((c) => buildCaseNode(c, `${prefix}:feat:${mod.featureKey}`))
+      : [
+          {
+            id: `${prefix}:feat:${mod.featureKey}:empty`,
+            kind: 'info',
+            title: '暂无测试用例',
+            subtitle: '可通过 CLI 或用例库补充本功能用例',
+            tone: 'neutral',
+            meta: {
+              targetPath: `/cases?feature=${encodeURIComponent(mod.featureKey)}`,
+              targetLabel: '前往补充用例',
+            },
+          },
+        ];
+
+  const tone: MindMapStatusTone =
+    mod.casesFailed > 0 || mod.tasksBlocked > 0
+      ? 'danger'
+      : mod.casesUntested > 0 && mod.casesTotal > 0
+        ? 'warning'
+        : mod.casesTotal > 0 && mod.casesPassed === mod.casesTotal
+          ? 'success'
+          : readiness.tone;
+
+  const statusBadge =
+    mod.casesTotal === 0
+      ? '待建用例'
+      : mod.casesFailed > 0
+        ? `${mod.casesFailed} 失败`
+        : mod.casesUntested > 0
+          ? `${mod.casesPassed}/${mod.casesTotal} 通过`
+          : `${mod.casesPassed}/${mod.casesTotal} 全通`;
+
+  const subParts = [mod.featureKey];
+  if (mod.casesTotal > 0) {
+    subParts.push(`${mod.casesTotal} 用例`);
+    if (mod.passRate !== null) subParts.push(`通过率 ${mod.passRate}%`);
   }
-
-  if (moduleCases.length > 0) {
-    const failedCases = moduleCases.filter(
-      (c) => c.effectiveStatus === 'failed' || c.effectiveStatus === 'blocked',
-    );
-    const flakyOrUntested = moduleCases.filter(
-      (c) => c.effectiveStatus === 'flaky' || !c.effectiveStatus || c.effectiveStatus === 'untested',
-    );
-    const passedCases = moduleCases.filter((c) => c.effectiveStatus === 'passed');
-
-    const sortedCases = [...failedCases, ...flakyOrUntested, ...passedCases];
-    children.push({
-      id: `${prefix}:mod:${mod.featureKey}:cases`,
-      kind: 'group',
-      title: '模块测试用例',
-      subtitle:
-        mod.casesFailed > 0
-          ? `${mod.casesFailed} 失败 · ${mod.casesPassed}/${mod.casesTotal} 通过`
-          : `${mod.casesPassed}/${mod.casesTotal} 通过${mod.casesUntested > 0 ? ` · ${mod.casesUntested} 未测` : ''}`,
-      tone:
-        mod.casesFailed > 0
-          ? 'danger'
-          : mod.casesUntested > 0
-            ? 'warning'
-            : mod.casesTotal > 0
-              ? 'success'
-              : 'neutral',
-      countBadge: mod.passRate !== null ? `${mod.passRate}%` : `${moduleCases.length}`,
-      meta: {
-        defaultCollapsed: failedCases.length === 0,
-        isRisk: failedCases.length > 0,
-        targetPath: '/cases',
-        targetLabel: '前往测试用例库',
-      },
-      children: sortedCases.map((c) => buildCaseNode(c, `${prefix}:mod:${mod.featureKey}`)),
-    });
+  if (visualCaseCount > 0) {
+    subParts.push(`${visualCaseCount} 条含动作画面`);
   }
-
-  const subtitleParts: string[] = [];
-  if (mod.tasksTotal > 0) subtitleParts.push(`任务 ${mod.tasksDone}/${mod.tasksTotal}`);
-  if (mod.casesTotal > 0) subtitleParts.push(`用例 ${mod.casesPassed}/${mod.casesTotal}`);
-  if (mod.casesFailed > 0) subtitleParts.push(`${mod.casesFailed} 失败`);
-  if (subtitleParts.length === 0) subtitleParts.push(mod.featureKey);
 
   return {
     id: `${prefix}:mod:${mod.featureKey}`,
     kind: 'module',
     title: mod.featureName,
-    subtitle: subtitleParts.join(' · '),
-    tone: readiness.tone,
-    countBadge: readiness.label,
+    subtitle: subParts.join(' · '),
+    tone,
+    countBadge: statusBadge,
     meta: {
       code: mod.featureKey,
-      badgeText: readiness.label,
+      badgeText: statusBadge,
       progress:
         mod.passRate !== null
           ? mod.passRate
           : mod.tasksTotal > 0
             ? Math.round((mod.tasksDone / mod.tasksTotal) * 100)
             : undefined,
-      description: mod.description || '功能模块交付与质量状态聚合节点。',
+      description: mod.description || '下属功能节点，展开即可逐条查看该功能的测试用例与执行情况。',
       isRisk: mod.readiness === 'at_risk' || mod.casesFailed > 0 || mod.tasksBlocked > 0,
-      defaultCollapsed,
+      defaultCollapsed: failedCases.length > 0 ? false : defaultCollapsed,
+      hasVisualEvidence: visualCaseCount > 0,
       fields: [
-        { label: '模块标识', value: mod.featureKey },
-        { label: '就绪状态', value: readiness.label },
-        {
-          label: '任务进度',
-          value: `${mod.tasksDone} 完成 / ${mod.tasksTotal} 总计（阻塞 ${mod.tasksBlocked}）`,
-        },
-        {
-          label: '测试执行',
-          value: `${mod.casesPassed} 通过 / ${mod.casesFailed} 失败 / ${mod.casesUntested} 未测`,
-        },
-        { label: '方法论覆盖', value: `${mod.coverageRate}%` },
-        { label: '需求锚定率', value: `${mod.groundedRate}%` },
+        { label: '功能标识', value: mod.featureKey },
+        { label: '测试情况', value: `${mod.casesPassed} 通过 / ${mod.casesFailed} 失败 / ${mod.casesUntested} 未测` },
+        { label: '用例通过率', value: mod.passRate !== null ? `${mod.passRate}%` : '未执行' },
+        { label: '含画面动作', value: `${visualCaseCount} / ${moduleCases.length} 条用例` },
+        ...(moduleTasks.length > 0
+          ? [{ label: '关联开发任务', value: `${mod.tasksDone}/${mod.tasksTotal} 已完成` }]
+          : []),
+        { label: '方法论覆盖 / 锚定', value: `${mod.coverageRate}% / ${mod.groundedRate}%` },
+      ],
+      targetPath: `/cases?feature=${encodeURIComponent(mod.featureKey)}`,
+      targetLabel: '前往用例库查看本功能',
+    },
+    children: caseNodes,
+  };
+}
+
+/**
+ * Build a Major Module (Domain) node containing Sub-Features -> Test Cases.
+ */
+function buildDomainNode(
+  bucket: DomainBucket,
+  tasksByFeature: Map<string, DevTaskDTO[]>,
+  casesByFeature: Map<string, TestCaseDTO[]>,
+  prefix: string,
+  opts: {
+    defaultCollapsed?: boolean;
+    collapseSubFeatures?: boolean;
+    expandFirstVisualFeature?: boolean;
+    preferredSide?: 'left' | 'right';
+  } = {},
+): MindMapTreeNode {
+  const totalCases = bucket.modules.reduce((s, m) => s + m.casesTotal, 0);
+  const passedCases = bucket.modules.reduce((s, m) => s + m.casesPassed, 0);
+  const failedCases = bucket.modules.reduce((s, m) => s + m.casesFailed, 0);
+  const untestedCases = bucket.modules.reduce((s, m) => s + m.casesUntested, 0);
+  const executed = totalCases - untestedCases;
+  const passRate = executed > 0 ? Math.round((passedCases / executed) * 100) : null;
+
+  let visualCases = 0;
+  for (const m of bucket.modules) {
+    for (const c of casesByFeature.get(m.featureKey) ?? []) {
+      if ((c.artifactCount ?? 0) > 0) visualCases += 1;
+    }
+  }
+
+  const tone: MindMapStatusTone =
+    failedCases > 0
+      ? 'danger'
+      : untestedCases > 0 && passedCases === 0
+        ? 'neutral'
+        : untestedCases > 0
+          ? 'warning'
+          : totalCases > 0 && passedCases === totalCases
+            ? 'success'
+            : 'progress';
+
+  const countBadge =
+    failedCases > 0
+      ? `${failedCases} 失败`
+      : passRate !== null
+        ? `${passRate}%`
+        : `${bucket.modules.length} 功能`;
+
+  const firstVisualIdx = opts.expandFirstVisualFeature
+    ? bucket.modules.findIndex((m) =>
+        (casesByFeature.get(m.featureKey) ?? []).some((c) => (c.artifactCount ?? 0) > 0),
+      )
+    : -1;
+  const fallbackExpandIdx =
+    opts.expandFirstVisualFeature && firstVisualIdx === -1
+      ? bucket.modules.findIndex((m) => (casesByFeature.get(m.featureKey) ?? []).length > 0)
+      : firstVisualIdx;
+
+  const subChildren = bucket.modules.map((m, idx) =>
+    buildFeatureWithCasesNode(
+      m,
+      tasksByFeature.get(m.featureKey) ?? [],
+      casesByFeature.get(m.featureKey) ?? [],
+      `${prefix}:dom:${bucket.domainKey}`,
+      idx === fallbackExpandIdx ? false : (opts.collapseSubFeatures ?? true),
+    ),
+  );
+
+  return {
+    id: `${prefix}:dom:${bucket.domainKey}`,
+    kind: 'domain',
+    title: bucket.domainName,
+    subtitle:
+      failedCases > 0
+        ? `${bucket.modules.length} 个下属功能 · ${failedCases} 失败 · ${passedCases}/${totalCases} 通过`
+        : `${bucket.modules.length} 个下属功能 · ${passedCases}/${totalCases} 用例通过${visualCases > 0 ? ` · ${visualCases} 含画面` : ''}`,
+    tone,
+    countBadge,
+    meta: {
+      code: `${bucket.modules.length} 功能`,
+      badgeText: failedCases > 0 ? `有失败 (${failedCases})` : passRate !== null ? `通过率 ${passRate}%` : '待测试',
+      progress: passRate ?? undefined,
+      description: bucket.description,
+      isRisk: failedCases > 0,
+      defaultCollapsed: failedCases > 0 ? false : (opts.defaultCollapsed ?? false),
+      preferredSide: opts.preferredSide,
+      hasVisualEvidence: visualCases > 0,
+      fields: [
+        { label: '大模块名称', value: bucket.domainName },
+        { label: '下属功能数', value: `${bucket.modules.length} 个` },
+        { label: '测试用例总数', value: `${totalCases} 条` },
+        { label: '测试情况汇总', value: `${passedCases} 通过 / ${failedCases} 失败 / ${untestedCases} 未测` },
+        { label: '含实测动作画面', value: `${visualCases} 条用例` },
       ],
       targetPath: '/cases',
-      targetLabel: '查看模块用例与覆盖',
+      targetLabel: '前往测试用例库',
     },
-    children,
+    children: subChildren,
   };
 }
 
@@ -629,8 +938,9 @@ export function buildPanoramaMindMap(input: MindMapDataInput): MindMapTreeNode {
     children: taskChildren,
   };
 
-  // 5. Right branch: 功能模块与测试覆盖
+  // 5. Right branch: 大模块 → 下属功能 → 测试用例及测试情况
   const modules = overview?.moduleDelivery ?? [];
+  const domains = groupModulesIntoDomains(modules, input.features ?? []);
   const tasksByFeature = new Map<string, DevTaskDTO[]>();
   for (const t of tasks) {
     if (!t.featureKey) continue;
@@ -648,132 +958,28 @@ export function buildPanoramaMindMap(input: MindMapDataInput): MindMapTreeNode {
   const atRiskModules = modules.filter(
     (m) => m.readiness === 'at_risk' || m.casesFailed > 0 || m.tasksBlocked > 0,
   );
-  const activeVersionModules = modules.filter(
-    (m) => !atRiskModules.includes(m) && (m.tasksTotal > 0 || m.readiness === 'in_progress'),
-  );
-  const readyBaselineModules = modules.filter(
-    (m) => !atRiskModules.includes(m) && !activeVersionModules.includes(m) && m.readiness === 'ready',
-  );
-  const otherModules = modules.filter(
-    (m) =>
-      !atRiskModules.includes(m) &&
-      !activeVersionModules.includes(m) &&
-      !readyBaselineModules.includes(m),
-  );
 
-  let moduleChildren: MindMapTreeNode[] = [];
-  if (modules.length === 0) {
-    moduleChildren = [
-      {
-        id: 'modules:empty',
-        kind: 'info',
-        title: '暂无功能模块',
-        subtitle: '同步用例或需求模块后自动呈现',
-        tone: 'neutral',
-        meta: {
-          targetPath: '/cases',
-          targetLabel: '前往测试用例库',
-        },
-      },
-    ];
-  } else if (modules.length <= 8) {
-    moduleChildren = modules.map((m) =>
-      buildModuleNode(
-        m,
-        tasksByFeature.get(m.featureKey) ?? [],
-        casesByFeature.get(m.featureKey) ?? [],
-        'panorama',
-        true,
-      ),
-    );
-  } else {
-    // Smart grouping so 20+ modules stay crisp and legible at first sight
-    if (atRiskModules.length > 0) {
-      moduleChildren.push({
-        id: 'modules:group:risk',
-        kind: 'group',
-        title: '风险 / 待修复模块',
-        subtitle: `${atRiskModules.length} 个模块存在失败或阻塞`,
-        tone: 'danger',
-        countBadge: `${atRiskModules.length}`,
-        meta: { isRisk: true, defaultCollapsed: false },
-        children: atRiskModules.map((m) =>
-          buildModuleNode(
-            m,
-            tasksByFeature.get(m.featureKey) ?? [],
-            casesByFeature.get(m.featureKey) ?? [],
-            'panorama',
-            false,
-          ),
-        ),
-      });
-    }
-    if (activeVersionModules.length > 0) {
-      moduleChildren.push({
-        id: 'modules:group:active',
-        kind: 'group',
-        title: '本版重点变更模块',
-        subtitle: `${activeVersionModules.length} 个模块含本版开发任务`,
-        tone: 'progress',
-        countBadge: `${activeVersionModules.length}`,
-        meta: { defaultCollapsed: false },
-        children: activeVersionModules.map((m) =>
-          buildModuleNode(
-            m,
-            tasksByFeature.get(m.featureKey) ?? [],
-            casesByFeature.get(m.featureKey) ?? [],
-            'panorama',
-            true,
-          ),
-        ),
-      });
-    }
-    if (readyBaselineModules.length > 0) {
-      moduleChildren.push({
-        id: 'modules:group:baseline',
-        kind: 'group',
-        title: '基线守护模块（已就绪）',
-        subtitle: `${readyBaselineModules.length} 个模块全部通过，点右侧展开`,
-        tone: 'success',
-        countBadge: `${readyBaselineModules.length}`,
-        meta: {
-          defaultCollapsed: true,
-          description: '历史基线功能模块，当前版本回归测试全部通过。点击节点右侧加号可展开全部模块与用例。',
-          targetPath: '/matrix',
-          targetLabel: '查看多版本演进矩阵',
-        },
-        children: readyBaselineModules.map((m) =>
-          buildModuleNode(
-            m,
-            tasksByFeature.get(m.featureKey) ?? [],
-            casesByFeature.get(m.featureKey) ?? [],
-            'panorama',
-            true,
-          ),
-        ),
-      });
-    }
-    if (otherModules.length > 0) {
-      moduleChildren.push({
-        id: 'modules:group:other',
-        kind: 'group',
-        title: '待覆盖 / 未开始模块',
-        subtitle: `${otherModules.length} 个模块`,
-        tone: 'neutral',
-        countBadge: `${otherModules.length}`,
-        meta: { defaultCollapsed: true },
-        children: otherModules.map((m) =>
-          buildModuleNode(
-            m,
-            tasksByFeature.get(m.featureKey) ?? [],
-            casesByFeature.get(m.featureKey) ?? [],
-            'panorama',
-            true,
-          ),
-        ),
-      });
-    }
-  }
+  const moduleChildren: MindMapTreeNode[] =
+    domains.length === 0
+      ? [
+          {
+            id: 'modules:empty',
+            kind: 'info',
+            title: '暂无功能模块',
+            subtitle: '同步用例或需求模块后自动呈现大模块与下属功能',
+            tone: 'neutral',
+            meta: {
+              targetPath: '/cases',
+              targetLabel: '前往测试用例库',
+            },
+          },
+        ]
+      : domains.map((dom) =>
+          buildDomainNode(dom, tasksByFeature, casesByFeature, 'panorama', {
+            defaultCollapsed: dom.domainKey === 'auto-discovered',
+            collapseSubFeatures: true,
+          }),
+        );
 
   const modulesTone: MindMapStatusTone =
     atRiskModules.length > 0
@@ -786,22 +992,22 @@ export function buildPanoramaMindMap(input: MindMapDataInput): MindMapTreeNode {
     id: 'branch:modules',
     kind: 'group',
     title: '功能模块与测试',
-    subtitle: `${modules.length} 模块 · ${stats?.plannedTotal ?? cases.length} 用例 · 通过率 ${stats?.overallPassRate ?? 0}%`,
+    subtitle: `${domains.length} 大模块 · ${modules.length} 功能 · ${stats?.plannedTotal ?? cases.length} 用例 (${stats?.overallPassRate ?? 0}%)`,
     tone: modulesTone,
-    countBadge: `${modules.length} 模块`,
+    countBadge: `${domains.length} 大模块`,
     meta: {
       preferredSide: 'right',
       progress: stats?.overallPassRate,
       isRisk: atRiskModules.length > 0,
-      description: '按功能模块聚合的交付就绪度、关联任务与测试用例通过情况。',
+      description: '按「大模块 → 下属功能 → 测试用例及测试情况」逐层展开，点击任意用例可查看 GIF 执行动作回放。',
       fields: [
-        { label: '模块总数', value: `${modules.length} 个` },
-        { label: '已就绪模块', value: `${modules.filter((m) => m.readiness === 'ready').length} 个` },
-        { label: '风险模块', value: `${atRiskModules.length} 个` },
+        { label: '大模块数', value: `${domains.length} 个` },
+        { label: '下属功能数', value: `${modules.length} 个` },
+        { label: '风险功能', value: `${atRiskModules.length} 个` },
         { label: '计划用例数', value: `${stats?.plannedTotal ?? cases.length} 条` },
       ],
-      targetPath: '/matrix',
-      targetLabel: '打开多版本演进矩阵',
+      targetPath: '/cases',
+      targetLabel: '打开测试用例库',
     },
     children: moduleChildren,
   };
@@ -843,9 +1049,10 @@ export function buildPanoramaMindMap(input: MindMapDataInput): MindMapTreeNode {
 }
 
 export function buildModulesMindMap(input: MindMapDataInput): MindMapTreeNode {
-  const { project, versionName, overview, tasks, cases } = input;
+  const { project, versionName, overview, tasks, cases, features } = input;
   const projectName = overview?.project.name || project?.name || '当前项目';
   const modules = overview?.moduleDelivery ?? [];
+  const domains = groupModulesIntoDomains(modules, features ?? []);
 
   const tasksByFeature = new Map<string, DevTaskDTO[]>();
   for (const t of tasks) {
@@ -861,56 +1068,50 @@ export function buildModulesMindMap(input: MindMapDataInput): MindMapTreeNode {
     casesByFeature.set(c.featureKey, arr);
   }
 
-  // Sort: at_risk -> in_progress -> with tasks -> ready -> not_started
-  const score = (m: ModuleDeliverySummaryDTO) => {
-    if (m.readiness === 'at_risk' || m.casesFailed > 0 || m.tasksBlocked > 0) return 0;
-    if (m.readiness === 'in_progress') return 1;
-    if (m.tasksTotal > 0) return 2;
-    if (m.readiness === 'ready') return 3;
-    return 4;
-  };
-  const sorted = [...modules].sort((a, b) => score(a) - score(b));
-
   const children: MindMapTreeNode[] =
-    sorted.length > 0
-      ? sorted.map((m, idx) => {
-          const node = buildModuleNode(
-            m,
-            tasksByFeature.get(m.featureKey) ?? [],
-            casesByFeature.get(m.featureKey) ?? [],
-            'modules-view',
-            m.readiness !== 'at_risk' && m.tasksTotal === 0,
-          );
-          node.meta = {
-            ...node.meta,
+    domains.length > 0
+      ? domains.map((dom, idx) =>
+          buildDomainNode(dom, tasksByFeature, casesByFeature, 'modules-view', {
+            defaultCollapsed: dom.domainKey === 'auto-discovered',
+            collapseSubFeatures: true,
+            expandFirstVisualFeature: idx === 0,
             preferredSide: idx % 2 === 0 ? 'right' : 'left',
-          };
-          return node;
-        })
+          }),
+        )
       : [
           {
             id: 'modules-view:empty',
             kind: 'info',
             title: '当前版本尚无功能模块',
-            subtitle: '同步需求与用例后自动按模块展开',
+            subtitle: '同步需求与用例后自动按大模块 → 下属功能 → 用例展开',
             tone: 'neutral',
           },
         ];
 
+  const visualCasesTotal = cases.filter((c) => (c.artifactCount ?? 0) > 0).length;
+  const passedTotal = cases.filter((c) => c.effectiveStatus === 'passed').length;
+  const failedTotal = cases.filter(
+    (c) => c.effectiveStatus === 'failed' || c.effectiveStatus === 'blocked',
+  ).length;
+
   return {
     id: `root:modules:${project?.key || 'project'}:${versionName}`,
     kind: 'root',
-    title: `${projectName} · 模块树`,
-    subtitle: `${versionName} · 共 ${modules.length} 个功能模块 · ${cases.length} 条用例`,
+    title: `${projectName} · 功能与用例树`,
+    subtitle: `${versionName} · ${domains.length} 大模块 · ${modules.length} 功能 · ${passedTotal}/${cases.length} 通过`,
     tone: 'brand',
-    countBadge: `${modules.length} 模块`,
+    countBadge: `${domains.length} 大模块`,
     meta: {
       code: project?.key,
-      description: '以功能模块为主轴，逐层钻取每个模块的开发任务与测试用例执行状态。',
+      badgeText: `${domains.length} 大模块 · ${modules.length} 功能`,
+      progress: cases.length > 0 ? Math.round((passedTotal / cases.length) * 100) : 0,
+      description:
+        '按「大模块 → 下属功能 → 测试用例与测试情况」四层展开，点击任意测试用例可在右侧直接以 GIF 动图回放测试执行动作。',
       fields: [
-        { label: '模块总数', value: `${modules.length}` },
-        { label: '开发任务', value: `${tasks.length} 项` },
-        { label: '测试用例', value: `${cases.length} 条` },
+        { label: '大模块数', value: `${domains.length} 个` },
+        { label: '下属功能数', value: `${modules.length} 个` },
+        { label: '测试用例情况', value: `${passedTotal} 通过 / ${failedTotal} 失败 / 共 ${cases.length} 条` },
+        { label: '含动作画面用例', value: `${visualCasesTotal} 条` },
       ],
       targetPath: '/cases',
       targetLabel: '前往测试用例库',

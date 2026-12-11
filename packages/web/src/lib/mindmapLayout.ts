@@ -9,6 +9,7 @@ export type MindMapStatusTone =
 export type MindMapNodeKind =
   | 'root'
   | 'group'
+  | 'domain'
   | 'stage'
   | 'module'
   | 'task'
@@ -41,6 +42,11 @@ export interface MindMapNodeMeta {
   defaultCollapsed?: boolean;
   /** Preferred side when layoutMode === 'balanced' (applied on depth 1 nodes) */
   preferredSide?: 'left' | 'right';
+  /** Test case drill-down metadata for inline Action GIF Replay inspector */
+  caseKey?: string;
+  lastResultId?: number | null;
+  artifactCount?: number;
+  hasVisualEvidence?: boolean;
 }
 
 export interface MindMapTreeNode {

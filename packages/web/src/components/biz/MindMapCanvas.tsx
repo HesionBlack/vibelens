@@ -9,9 +9,11 @@ import React, {
 } from 'react';
 import {
   AlertTriangle,
+  Boxes,
   CheckCircle2,
   Compass,
   FileCheck2,
+  Film,
   FolderKanban,
   GitBranch,
   Info,
@@ -112,6 +114,8 @@ function NodeKindIcon({ kind, className }: { kind: MindMapNodeKind; className?: 
   switch (kind) {
     case 'root':
       return <Sparkles className={className} />;
+    case 'domain':
+      return <Boxes className={className} />;
     case 'stage':
       return <Compass className={className} />;
     case 'module':
@@ -507,6 +511,16 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
                       />
                     )}
 
+                    {node.meta?.hasVisualEvidence && (
+                      <span
+                        className="inline-flex shrink-0 items-center gap-0.5 rounded bg-violet-500/15 px-1 py-0.5 font-mono text-[9px] font-semibold text-violet-700 dark:text-violet-300 leading-none"
+                        title="含实测画面，点击以 GIF 动图回放测试动作"
+                      >
+                        <Film className="size-2.5" />
+                        GIF
+                      </span>
+                    )}
+
                     {node.countBadge && (
                       <span
                         className={cn(
@@ -593,26 +607,26 @@ export const MindMapCanvas = forwardRef<MindMapCanvasHandle, MindMapCanvasProps>
         {/* Bottom-left Semantic Legend Overlay */}
         <div
           data-mm-control="true"
-          className="pointer-events-auto absolute bottom-3 left-3 z-20 flex max-w-[calc(100%-13.5rem)] items-center gap-x-3 gap-y-1 overflow-hidden rounded-lg border border-border/80 bg-card/90 px-3 py-1.5 text-[11px] text-muted-foreground shadow-xs backdrop-blur-sm"
+          className="pointer-events-auto absolute bottom-3 left-3 z-20 flex max-w-[calc(100%-13.5rem)] items-center gap-x-2.5 gap-y-1 overflow-hidden rounded-lg border border-border/80 bg-card/90 px-2.5 py-1.5 text-[11px] text-muted-foreground shadow-xs backdrop-blur-sm"
         >
-          <span className="inline-flex shrink-0 items-center gap-1.5">
+          <span className="inline-flex shrink-0 items-center gap-1">
             <span className="size-2 rounded-full bg-emerald-500" />
-            已完成 / 通过
+            通过
           </span>
-          <span className="inline-flex shrink-0 items-center gap-1.5">
+          <span className="inline-flex shrink-0 items-center gap-1">
             <span className="size-2 rounded-full bg-sky-500" />
             进行中
           </span>
-          <span className="inline-flex shrink-0 items-center gap-1.5">
+          <span className="inline-flex shrink-0 items-center gap-1">
             <span className="size-2 rounded-full bg-amber-500" />
-            待确认 / 提醒
+            待确认
           </span>
-          <span className="inline-flex shrink-0 items-center gap-1.5">
+          <span className="inline-flex shrink-0 items-center gap-1">
             <span className="size-2 rounded-full bg-rose-500" />
-            风险 / 阻塞
+            风险
           </span>
           <span className="hidden 2xl:inline truncate text-muted-foreground/70">
-            · 滚轮缩放 / 拖拽画布 / 双击节点折展
+            · 滚轮缩放 / 拖拽画布 / 双击折展
           </span>
         </div>
 

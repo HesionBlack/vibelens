@@ -39,6 +39,8 @@ import {
 } from '@/lib/mindmapLayout';
 import { buildMindMapTree, type MindMapPerspective } from '@/lib/mindmapData';
 import { MindMapCanvas, type MindMapCanvasHandle } from '@/components/biz/MindMapCanvas';
+import { MindMapCaseReplayPanel } from '@/components/biz/MindMapCaseReplayPanel';
+import { EvidenceDrawer } from '@/components/biz/EvidenceDrawer';
 
 const TONE_BADGE_MAP: Record<MindMapStatusTone, { label: string; className: string }> = {
   brand: {
@@ -73,8 +75,8 @@ const PERSPECTIVE_OPTIONS: Array<{
   desc: string;
   icon: typeof Network;
 }> = [
-  { id: 'panorama', label: '全景状态', desc: '生命周期 + 任务 + 决策 + 门禁 + 模块', icon: Network },
-  { id: 'modules', label: '模块拆解', desc: '按功能模块钻取任务与用例', icon: Layers },
+  { id: 'panorama', label: '全景状态', desc: '生命周期 + 任务 + 决策 + 门禁 + 大模块/功能/用例', icon: Network },
+  { id: 'modules', label: '功能与用例树', desc: '大模块 → 下属功能 → 测试用例与测试情况', icon: Layers },
   { id: 'versions', label: '版本脉络', desc: '跨 SemVer 版本质量总览', icon: GitBranch },
 ];
 
@@ -90,9 +92,16 @@ export function MindMapPage() {
   const [collapseOverrides, setCollapseOverrides] = useState<Record<string, boolean>>({});
   const [collapseMode, setCollapseMode] = useState<'default' | 'expanded'>('default');
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [evidenceResultId, setEvidenceResultId] = useState<number | null>(null);
   const [copiedMd, setCopiedMd] = useState(false);
 
   const enabled = Boolean(projectKey && versionName);
+
+  const { data: features = [] } = useQuery({
+    queryKey: ['features', projectKey],
+    queryFn: () => api.listFeatures(projectKey),
+    enabled: Boolean(projectKey),
+  });
 
   const { data: overview, isLoading: loadingOverview } = useQuery({
     queryKey: ['lifecycle', projectKey, versionName],
@@ -131,13 +140,25 @@ export function MindMapPage() {
         project: activeProject,
         versionName,
         versions,
+        features,
         overview,
         dashboard,
         tasks,
         decisions,
         cases,
       }),
-    [perspective, activeProject, versionName, versions, overview, dashboard, tasks, decisions, cases],
+    [
+      perspective,
+      activeProject,
+      versionName,
+      versions,
+      features,
+      overview,
+      dashboard,
+      tasks,
+      decisions,
+      cases,
+    ],
   );
 
   // Optionally isolate risk/warning branches
@@ -201,6 +222,13 @@ export function MindMapPage() {
     if (!selectedNodeId) return null;
     return layout.nodes.find((n) => n.node.id === selectedNodeId) ?? null;
   }, [layout.nodes, selectedNodeId]);
+
+  const selectedCase = useMemo(() => {
+    if (!selectedLayoutNode || selectedLayoutNode.node.kind !== 'case') return null;
+    const ck = selectedLayoutNode.node.meta?.caseKey;
+    if (!ck) return null;
+    return cases.find((c) => c.caseKey === ck) ?? null;
+  }, [selectedLayoutNode, cases]);
 
   const handleToggleCollapse = (nodeId: string) => {
     const currentlyCollapsed = collapsedIds.has(nodeId);
@@ -270,7 +298,7 @@ export function MindMapPage() {
             <div>
               <h1 className="text-sm font-semibold tracking-tight leading-none">项目状态脑图</h1>
               <p className="mt-0.5 text-[11px] text-muted-foreground">
-                一图俯瞰阶段进度、任务、决策、模块与质量门禁
+                大模块 → 下属功能 → 测试用例与执行动作 GIF 回放，一图掌控全局
               </p>
             </div>
           </div>
@@ -452,7 +480,12 @@ export function MindMapPage() {
 
         {/* Right Node Inspector Panel */}
         {selectedLayoutNode && (
-          <aside className="flex w-80 shrink-0 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+          <aside
+            className={cn(
+              'flex shrink-0 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-sm transition-[width] duration-200',
+              selectedCase ? 'w-[410px] xl:w-[450px]' : 'w-80',
+            )}
+          >
             <div className="flex items-start justify-between gap-2 border-b border-border px-4 py-3">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -493,6 +526,14 @@ export function MindMapPage() {
             </div>
 
             <div className="flex-1 space-y-4 overflow-y-auto p-4 text-xs">
+              {/* Case Execution Action GIF Replay Player */}
+              {selectedCase && (
+                <MindMapCaseReplayPanel
+                  testCase={selectedCase}
+                  onOpenEvidenceDrawer={(rid) => setEvidenceResultId(rid)}
+                />
+              )}
+
               {/* Progress Bar */}
               {typeof selectedLayoutNode.node.meta?.progress === 'number' && (
                 <div className="space-y-1.5 rounded-lg border border-border/80 bg-muted/30 p-3">
@@ -560,7 +601,7 @@ export function MindMapPage() {
                     </button>
                   </div>
                   <div className="space-y-1">
-                    {selectedLayoutNode.node.children.slice(0, 10).map((child) => (
+                    {selectedLayoutNode.node.children.slice(0, 16).map((child) => (
                       <button
                         key={child.id}
                         type="button"
@@ -569,21 +610,28 @@ export function MindMapPage() {
                             handleToggleCollapse(selectedLayoutNode.node.id);
                           }
                           setSelectedNodeId(child.id);
-                          requestAnimationFrame(() => canvasRef.current?.focusNode(child.id));
+                          setTimeout(() => canvasRef.current?.focusNode(child.id), 40);
                         }}
                         className="flex w-full items-center justify-between gap-2 rounded-lg border border-border/70 bg-muted/20 px-2.5 py-1.5 text-left transition-colors hover:bg-accent cursor-pointer"
                       >
                         <span className="truncate font-medium">{child.title}</span>
-                        {child.countBadge && (
-                          <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-                            {child.countBadge}
-                          </span>
-                        )}
+                        <div className="flex shrink-0 items-center gap-1">
+                          {child.meta?.hasVisualEvidence && (
+                            <span className="rounded bg-violet-500/15 px-1 py-0.5 font-mono text-[9px] font-semibold text-violet-600 dark:text-violet-300">
+                              GIF
+                            </span>
+                          )}
+                          {child.countBadge && (
+                            <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                              {child.countBadge}
+                            </span>
+                          )}
+                        </div>
                       </button>
                     ))}
-                    {selectedLayoutNode.node.children.length > 10 && (
+                    {selectedLayoutNode.node.children.length > 16 && (
                       <div className="pt-1 text-center text-[11px] text-muted-foreground">
-                        其余 {selectedLayoutNode.node.children.length - 10} 项请在画布中展开浏览
+                        其余 {selectedLayoutNode.node.children.length - 16} 项请在画布中展开浏览
                       </div>
                     )}
                   </div>
@@ -626,6 +674,12 @@ export function MindMapPage() {
           </aside>
         )}
       </div>
+
+      {/* Full Evidence Chain Drawer when drilling deeper from a Mind Map test case */}
+      <EvidenceDrawer
+        resultId={evidenceResultId}
+        onClose={() => setEvidenceResultId(null)}
+      />
     </div>
   );
 }
