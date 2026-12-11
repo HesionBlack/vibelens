@@ -11,10 +11,16 @@ import {
   Clock,
   Copy,
   FileText,
+  Folders,
   History,
+  KanbanSquare,
+  ListChecks,
   MessageSquarePlus,
   Rocket,
   Save,
+  Scale,
+  ShieldAlert,
+  ShieldCheck,
   Sparkles,
   UserCheck,
 } from 'lucide-react';
@@ -23,6 +29,7 @@ import {
   type LifecycleStageId,
   type LifecycleStageStatus,
   type StageChecklistItem,
+  type TaskStatus,
 } from '@testlens/shared';
 import { useWorkspace } from '@/context/WorkspaceContext';
 import { api } from '@/lib/api';
@@ -32,7 +39,14 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { StageStatusBadge } from '@/components/biz/StatusBadge';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import {
+  DecisionCategoryBadge,
+  DecisionStatusBadge,
+  PriorityBadge,
+  StageStatusBadge,
+  TaskStatusBadge,
+} from '@/components/biz/StatusBadge';
 
 export function LifecyclePage() {
   const qc = useQueryClient();
@@ -40,6 +54,9 @@ export function LifecyclePage() {
 
   const [selectedStageId, setSelectedStageId] = useState<LifecycleStageId>('ideation');
   const [hasManuallySelectedStage, setHasManuallySelectedStage] = useState(false);
+  const [stageInnerTab, setStageInnerTab] = useState<'focus' | 'notes'>('focus');
+  const [contextTab, setContextTab] = useState<'actions' | 'modules' | 'storyline'>('actions');
+
   const [stageSummary, setStageSummary] = useState('');
   const [stageDocRef, setStageDocRef] = useState('');
   const [copiedPrompt, setCopiedPrompt] = useState(false);
@@ -63,7 +80,28 @@ export function LifecyclePage() {
     enabled: Boolean(projectKey && versionName),
   });
 
-  // Reset manual selection when switching project or version
+  // Lazily load tasks only when viewing planning or coding stage
+  const { data: stageTasks = [] } = useQuery({
+    queryKey: ['tasks', projectKey, versionName],
+    queryFn: () => api.listTasks(projectKey, { versionName: versionName || undefined }),
+    enabled: Boolean(
+      projectKey &&
+        versionName &&
+        (selectedStageId === 'planning' || selectedStageId === 'coding'),
+    ),
+  });
+
+  // Lazily load decisions only when viewing ideation or design stage
+  const { data: stageDecisions = [] } = useQuery({
+    queryKey: ['decisions', projectKey, versionName],
+    queryFn: () => api.listDecisions(projectKey, { versionName: versionName || undefined }),
+    enabled: Boolean(
+      projectKey &&
+        versionName &&
+        (selectedStageId === 'ideation' || selectedStageId === 'design'),
+    ),
+  });
+
   useEffect(() => {
     setHasManuallySelectedStage(false);
   }, [projectKey, versionName]);
@@ -105,12 +143,24 @@ export function LifecyclePage() {
     },
   });
 
+  const quickTaskStatusMutation = useMutation({
+    mutationFn: (payload: { taskKey: string; status: TaskStatus }) =>
+      api.updateTask(projectKey, payload.taskKey, {
+        versionName: overview?.versionName || versionName,
+        status: payload.status,
+        actor: 'human',
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries();
+    },
+  });
+
   const quickApproveDecisionMutation = useMutation({
     mutationFn: (decisionKey: string) =>
       api.resolveDecision(projectKey, decisionKey, {
         versionName: overview?.versionName || versionName,
         status: 'approved',
-        resolution: '已在指挥台快速确认批准',
+        resolution: '已在指挥台确认批准',
         decidedBy: 'human',
       }),
     onSuccess: () => {
@@ -173,7 +223,8 @@ export function LifecyclePage() {
           if (nextIdx < LIFECYCLE_STAGES_CATALOG.length) {
             const nextStage = LIFECYCLE_STAGES_CATALOG[nextIdx];
             setSelectedStageId(nextStage.id);
-            setHasManuallySelectedStage(true);
+            setHasManuallySelectedStage(false);
+            setStageInnerTab('focus');
             const target = overview.stages.find((s) => s.id === nextStage.id);
             if (target && target.status === 'not_started') {
               updateStageMutation.mutate({
@@ -198,7 +249,7 @@ export function LifecyclePage() {
   if (isLoading) {
     return (
       <div className="flex h-64 items-center justify-center text-xs text-muted-foreground">
-        正在加载 VibeCoding 全生命周期指挥台...
+        正在加载项目指挥台...
       </div>
     );
   }
@@ -216,194 +267,148 @@ export function LifecyclePage() {
     );
   }
 
+  const isViewingCurrentStage = activeStage.id === overview.currentStageId;
+  const currentStageObj = overview.stages.find((s) => s.id === overview.currentStageId);
+
   return (
-    <div className="space-y-5">
-      {/* Header & Overall Progress */}
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-lg font-semibold tracking-tight">
-              {overview.project.name} · 全生命周期指挥台
-            </h1>
-            <Badge variant="info" className="font-mono">
-              {overview.versionName}
-            </Badge>
-            <Badge
-              variant={overview.versionStatus === 'released' ? 'passed' : 'outline'}
-              className="text-[11px]"
-            >
-              {overview.versionStatus === 'released' ? '已发布' : '研发迭代中'}
-            </Badge>
-          </div>
-          <p className="text-xs text-muted-foreground">
-            用人话看清 VibeCoding 项目的每一步：从需求定界、架构设计、任务拆解、AI 编码到测试验证与验收发布。
-          </p>
+    <div className="space-y-4 max-w-6xl">
+      {/* 1. Compact Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <h1 className="text-lg font-semibold tracking-tight">{overview.project.name}</h1>
+          <Badge variant="info" className="font-mono">
+            {overview.versionName}
+          </Badge>
+          <span className="text-xs text-muted-foreground">
+            当前处于{' '}
+            <strong className="text-foreground">
+              0{currentStageObj?.order} {currentStageObj?.shortTitle}
+            </strong>
+          </span>
         </div>
 
-        <div className="flex items-center gap-3">
-          <div className="w-44 space-y-1">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="text-muted-foreground">版本总进度</span>
-              <span className="font-mono font-semibold tabular-nums">
-                {overview.overallProgress}%
-              </span>
-            </div>
-            <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+            <span>总进度</span>
+            <div className="h-1.5 w-24 overflow-hidden rounded-full bg-muted">
               <div
                 className="h-full rounded-full bg-primary transition-all"
                 style={{ width: `${overview.overallProgress}%` }}
               />
             </div>
+            <span className="font-mono font-semibold text-foreground tabular-nums">
+              {overview.overallProgress}%
+            </span>
           </div>
-          <Button size="sm" asChild>
-            <Link to="/release">
-              <Rocket className="size-3.5" />
-              验收与发布
-            </Link>
-          </Button>
-        </div>
-      </div>
-
-      {/* Next Best Action Guidance Banner */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-500/30 bg-sky-500/[0.06] px-4 py-3">
-        <div className="flex items-start gap-3">
-          <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-sky-500/15 text-sky-600 dark:text-sky-400">
-            <Sparkles className="size-4" />
-          </div>
-          <div>
-            <div className="text-xs font-semibold text-foreground">
-              建议下一步：{overview.nextGuidance.headline}
-            </div>
-            <p className="mt-0.5 text-[11px] text-muted-foreground">
-              {overview.nextGuidance.detail}
-            </p>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
           <Button
             size="sm"
             variant="outline"
-            onClick={() => handleCopyStagePrompt(overview.nextGuidance.recommendedPromptId)}
+            onClick={() => handleCopyStagePrompt(activeStage.recommendedPromptId)}
           >
-            {copiedPrompt ? <Check className="size-3.5 text-emerald-500" /> : <Copy className="size-3.5" />}
-            {copiedPrompt ? '已复制引导提示词' : '复制本步 AI 提示词'}
-          </Button>
-          <Button size="sm" asChild>
-            <Link to={overview.nextGuidance.primaryCtaPath}>
-              {overview.nextGuidance.primaryCtaLabel}
-              <ArrowRight className="size-3.5" />
-            </Link>
+            {copiedPrompt ? (
+              <Check className="size-3.5 text-emerald-500" />
+            ) : (
+              <Copy className="size-3.5" />
+            )}
+            {copiedPrompt ? '已复制提示词' : '复制本阶段 AI 提示词'}
           </Button>
         </div>
       </div>
 
-      {/* 6-Stage Visual Lifecycle Pipeline */}
-      <div className="grid grid-cols-2 gap-2.5 md:grid-cols-3 lg:grid-cols-6">
-        {overview.stages.map((stage) => {
-          const isSelected = stage.id === activeStage.id;
-          const isCurrent = stage.id === overview.currentStageId;
-          return (
-            <button
-              key={stage.id}
-              type="button"
-              onClick={() => {
-                setSelectedStageId(stage.id);
-                setHasManuallySelectedStage(true);
-              }}
-              className={cn(
-                'group flex flex-col justify-between rounded-xl border p-3 text-left transition-all cursor-pointer',
-                isSelected
-                  ? 'border-primary bg-primary/[0.05] shadow-sm ring-1 ring-primary/20'
-                  : 'border-border bg-card hover:border-primary/50 hover:bg-accent/30',
-              )}
-            >
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-1">
-                  <span className="font-mono text-[10px] font-semibold text-muted-foreground">
-                    0{stage.order}
-                  </span>
+      {/* 2. Single-Row Compact 6-Stage Switcher Bar */}
+      <div className="rounded-xl border border-border bg-card p-1.5">
+        <div className="grid grid-cols-3 gap-1 md:grid-cols-6">
+          {overview.stages.map((stage) => {
+            const isSelected = stage.id === activeStage.id;
+            const isCurrent = stage.id === overview.currentStageId;
+            return (
+              <button
+                key={stage.id}
+                type="button"
+                onClick={() => {
+                  setSelectedStageId(stage.id);
+                  setHasManuallySelectedStage(true);
+                  setStageInnerTab('focus');
+                }}
+                className={cn(
+                  'flex items-center justify-between gap-1.5 rounded-lg px-2.5 py-2 text-left text-xs transition-all cursor-pointer',
+                  isSelected
+                    ? 'bg-primary text-primary-foreground shadow-xs font-semibold'
+                    : isCurrent
+                      ? 'bg-primary/10 text-foreground hover:bg-primary/15 font-medium'
+                      : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+                )}
+              >
+                <div className="flex items-center gap-1.5 min-w-0">
                   {stage.status === 'completed' ? (
-                    <CheckCircle2 className="size-4 text-emerald-500" />
+                    <CheckCircle2
+                      className={cn(
+                        'size-3.5 shrink-0',
+                        isSelected ? 'text-primary-foreground' : 'text-emerald-500',
+                      )}
+                    />
                   ) : stage.status === 'waiting_human' ? (
-                    <Clock className="size-4 text-amber-500" />
+                    <Clock
+                      className={cn(
+                        'size-3.5 shrink-0',
+                        isSelected ? 'text-primary-foreground' : 'text-amber-500',
+                      )}
+                    />
                   ) : stage.status === 'in_progress' ? (
-                    <span className="relative flex size-2.5">
-                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-sky-400 opacity-75" />
-                      <span className="relative inline-flex size-2.5 rounded-full bg-sky-500" />
-                    </span>
+                    <span
+                      className={cn(
+                        'size-2 shrink-0 rounded-full',
+                        isSelected ? 'bg-primary-foreground' : 'bg-sky-500',
+                      )}
+                    />
                   ) : (
-                    <Circle className="size-3.5 text-muted-foreground/40" />
+                    <Circle className="size-3 shrink-0 opacity-45" />
                   )}
+                  <span className="truncate">
+                    <span className="font-mono text-[10px] opacity-75 mr-1">0{stage.order}</span>
+                    {stage.shortTitle}
+                  </span>
                 </div>
-                <div className="flex items-center gap-1.5">
-                  <span className="text-xs font-semibold text-foreground">{stage.shortTitle}</span>
-                  {isCurrent && stage.status !== 'completed' && (
-                    <span className="rounded bg-primary/15 px-1 py-0.2 text-[9px] font-medium text-primary">
-                      当前
-                    </span>
-                  )}
-                </div>
-                <p className="text-[10px] leading-snug text-muted-foreground line-clamp-2 min-h-[1.75rem]">
-                  {stage.liveHint}
-                </p>
-              </div>
-
-              <div className="mt-2.5 flex items-center justify-between border-t border-border/60 pt-1.5 text-[10px] text-muted-foreground font-mono">
-                <span>
-                  清单 {stage.checklistDone}/{stage.checklistTotal}
-                </span>
-                <span>
-                  {stage.status === 'completed'
-                    ? '已完成'
-                    : stage.status === 'waiting_human'
-                      ? '待确认'
-                      : stage.status === 'in_progress'
-                        ? '推进中'
-                        : '未开始'}
-                </span>
-              </div>
-            </button>
-          );
-        })}
+                {isCurrent && !isSelected && (
+                  <span className="shrink-0 rounded bg-primary/20 px-1 py-0.2 text-[9px] text-primary">
+                    当前
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
-      {/* Selected Stage Guided Workbench */}
+      {/* 3. Focused Active Stage Card (ONLY displays the selected stage) */}
       <Card>
         <CardHeader className="pb-3">
           <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
+            <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2">
                 <Badge variant="outline" className="font-mono">
                   阶段 0{activeStage.order} / 06
                 </Badge>
                 <CardTitle>{activeStage.title}</CardTitle>
                 <StageStatusBadge status={activeStage.status} />
+                {!isViewingCurrentStage && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-6 px-2 text-[11px] text-primary"
+                    onClick={() => {
+                      setSelectedStageId(overview.currentStageId);
+                      setHasManuallySelectedStage(false);
+                    }}
+                  >
+                    回到当前阶段（{currentStageObj?.shortTitle}）
+                  </Button>
+                )}
               </div>
-              <CardDescription className="mt-1">{activeStage.goal}</CardDescription>
+              <CardDescription>{activeStage.goal}</CardDescription>
             </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => handleCopyStagePrompt(activeStage.recommendedPromptId)}
-              >
-                <Copy className="size-3.5" />
-                复制本阶段 AI 提示词
-              </Button>
-              {activeStage.status !== 'in_progress' && activeStage.status !== 'completed' && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() =>
-                    updateStageMutation.mutate({
-                      stageId: activeStage.id,
-                      status: 'in_progress',
-                    })
-                  }
-                >
-                  开始本阶段
-                </Button>
-              )}
+
+            <div className="flex flex-wrap items-center gap-2">
               {activeStage.status !== 'completed' ? (
                 <Button
                   size="sm"
@@ -411,7 +416,7 @@ export function LifecyclePage() {
                   disabled={updateStageMutation.isPending}
                 >
                   <CheckCircle2 className="size-3.5" />
-                  确认完成并进入下一步
+                  完成本阶段并进入下一步
                 </Button>
               ) : (
                 <Button
@@ -430,363 +435,675 @@ export function LifecyclePage() {
             </div>
           </div>
         </CardHeader>
-        <CardContent className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-          {/* Left: Human vs AI Guidance + Deliverables Summary */}
-          <div className="space-y-4 lg:col-span-7">
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              <div className="rounded-lg border border-border bg-muted/25 p-3">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                  <UserCheck className="size-3.5 text-emerald-500" />
-                  人类这一步重点看什么
-                </div>
-                <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
-                  {activeStage.humanRole}
-                </p>
-              </div>
-              <div className="rounded-lg border border-border bg-muted/25 p-3">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                  <Bot className="size-3.5 text-sky-500" />
-                  AI 编程工具这一步做什么
-                </div>
-                <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
-                  {activeStage.aiRole}
-                </p>
-              </div>
+
+        <CardContent className="space-y-4">
+          <Tabs
+            value={stageInnerTab}
+            onValueChange={(v) => setStageInnerTab(v as 'focus' | 'notes')}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <TabsList>
+                <TabsTrigger value="focus">
+                  <Sparkles className="size-3.5" />
+                  本阶段核心进展与清单 ({activeStage.checklistDone}/{activeStage.checklistTotal})
+                </TabsTrigger>
+                <TabsTrigger value="notes">
+                  <FileText className="size-3.5" />
+                  产出摘要与人机分工
+                </TabsTrigger>
+              </TabsList>
+              <span className="text-[11px] text-muted-foreground">{activeStage.liveHint}</span>
             </div>
 
-            <div className="space-y-2.5 rounded-lg border border-border p-3.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold">本阶段人类可读产出摘要（Spec / 结论沉淀）</span>
-                <span className="text-[10px] text-muted-foreground">
-                  最近更新：{activeStage.updatedBy} · {formatDateTime(activeStage.updatedAt)}
-                </span>
+            {/* INNER TAB 1: Stage-Specific Live Content + Checklist */}
+            <TabsContent value="focus" className="mt-4">
+              <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+                {/* Left 7 cols: Stage-specific live summary (tailored to WHICH stage is active!) */}
+                <div className="lg:col-span-7 space-y-3">
+                  {activeStage.id === 'ideation' && (
+                    <div className="space-y-3">
+                      <div className="rounded-lg border border-border bg-muted/25 p-3.5 space-y-1.5">
+                        <div className="flex items-center justify-between text-xs font-semibold">
+                          <span>本版本需求范围摘要</span>
+                          <span className="font-mono text-[11px] text-muted-foreground">
+                            {activeStage.docRef || '未绑定 PRD 路径'}
+                          </span>
+                        </div>
+                        <p className="text-xs leading-relaxed text-muted-foreground whitespace-pre-wrap">
+                          {activeStage.summary ||
+                            overview.releaseNotes ||
+                            '暂未填写本版本需求范围摘要，可点击「产出摘要与人机分工」编辑，或复制提示词让 AI 梳理写入。'}
+                        </p>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold">
+                          已拆解功能模块（{overview.moduleDelivery.length}）
+                        </span>
+                        <Button size="sm" variant="ghost" className="h-7 text-xs" asChild>
+                          <Link to="/cases">
+                            管理全部模块
+                            <ArrowRight className="size-3" />
+                          </Link>
+                        </Button>
+                      </div>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        {overview.moduleDelivery.slice(0, 4).map((m) => (
+                          <Link
+                            key={m.featureKey}
+                            to={`/cases?feature=${encodeURIComponent(m.featureKey)}`}
+                            className="rounded-lg border border-border p-2.5 transition-colors hover:border-primary/50 hover:bg-muted/30"
+                          >
+                            <div className="flex items-center justify-between gap-1 text-xs font-medium">
+                              <span className="truncate">{m.featureName}</span>
+                              <span className="font-mono text-[10px] text-muted-foreground shrink-0">
+                                {m.casesTotal} 用例
+                              </span>
+                            </div>
+                            <p className="mt-0.5 text-[11px] text-muted-foreground line-clamp-1">
+                              {m.description || m.featureKey}
+                            </p>
+                          </Link>
+                        ))}
+                      </div>
+                      {overview.moduleDelivery.length > 4 && (
+                        <div className="text-[11px] text-muted-foreground">
+                          还有 {overview.moduleDelivery.length - 4} 个模块，可在下方「模块交付」或「测试用例库」查看。
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {activeStage.id === 'design' && (
+                    <div className="space-y-3">
+                      <div className="rounded-lg border border-border bg-muted/25 p-3.5 space-y-1.5">
+                        <div className="flex items-center justify-between text-xs font-semibold">
+                          <span>架构与交互设计摘要</span>
+                          <span className="font-mono text-[11px] text-muted-foreground">
+                            {activeStage.docRef || '未绑定设计文档'}
+                          </span>
+                        </div>
+                        <p className="text-xs leading-relaxed text-muted-foreground whitespace-pre-wrap">
+                          {activeStage.summary ||
+                            '尚未沉淀本版本架构/数据结构方案，建议先用本阶段 AI 提示词输出轻量设计并拍板关键取舍。'}
+                        </p>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold">
+                          关键决策与 ADR（{stageDecisions.length}）
+                        </span>
+                        <Button size="sm" variant="ghost" className="h-7 text-xs" asChild>
+                          <Link to="/tasks?tab=decisions">
+                            管理与发起决策
+                            <ArrowRight className="size-3" />
+                          </Link>
+                        </Button>
+                      </div>
+                      {stageDecisions.length === 0 ? (
+                        <div className="rounded-lg border border-dashed border-border p-5 text-center text-xs text-muted-foreground">
+                          当前暂无架构或需求决策记录。
+                        </div>
+                      ) : (
+                        <div className="space-y-2">
+                          {stageDecisions.slice(0, 3).map((d) => (
+                            <div
+                              key={d.decisionKey}
+                              className="flex items-center justify-between gap-2 rounded-lg border border-border p-2.5 text-xs"
+                            >
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="font-mono text-[11px] text-muted-foreground">
+                                    {d.decisionKey}
+                                  </span>
+                                  <DecisionCategoryBadge category={d.category} />
+                                  <DecisionStatusBadge status={d.status} />
+                                </div>
+                                <div className="mt-1 font-medium truncate">{d.title}</div>
+                              </div>
+                              {d.status === 'pending' && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-7 text-[11px] shrink-0"
+                                  onClick={() => quickApproveDecisionMutation.mutate(d.decisionKey)}
+                                >
+                                  <Check className="size-3" />
+                                  批准
+                                </Button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {(activeStage.id === 'planning' || activeStage.id === 'coding') && (
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-4 gap-2">
+                        <div className="rounded-lg border border-border bg-muted/20 p-2.5 text-center">
+                          <div className="font-mono text-lg font-bold tabular-nums">
+                            {overview.taskStats.total}
+                          </div>
+                          <div className="text-[11px] text-muted-foreground">总任务</div>
+                        </div>
+                        <div className="rounded-lg border border-border bg-muted/20 p-2.5 text-center">
+                          <div className="font-mono text-lg font-bold text-sky-600 dark:text-sky-400 tabular-nums">
+                            {overview.taskStats.inProgress}
+                          </div>
+                          <div className="text-[11px] text-muted-foreground">AI 开发中</div>
+                        </div>
+                        <div className="rounded-lg border border-border bg-muted/20 p-2.5 text-center">
+                          <div className="font-mono text-lg font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                            {overview.taskStats.done}
+                          </div>
+                          <div className="text-[11px] text-muted-foreground">已完成</div>
+                        </div>
+                        <div className="rounded-lg border border-border bg-muted/20 p-2.5 text-center">
+                          <div className="font-mono text-lg font-bold text-rose-600 dark:text-rose-400 tabular-nums">
+                            {overview.taskStats.blocked}
+                          </div>
+                          <div className="text-[11px] text-muted-foreground">阻塞</div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold">
+                          {activeStage.id === 'planning' ? '优先任务清单' : '当前推进 / 阻塞任务'}
+                        </span>
+                        <Button size="sm" variant="ghost" className="h-7 text-xs" asChild>
+                          <Link to="/tasks">
+                            打开完整任务看板
+                            <ArrowRight className="size-3" />
+                          </Link>
+                        </Button>
+                      </div>
+
+                      {stageTasks.length === 0 ? (
+                        <div className="rounded-lg border border-dashed border-border p-5 text-center space-y-2 text-xs text-muted-foreground">
+                          <div>当前版本尚未拆解开发任务</div>
+                          <Button size="sm" variant="outline" asChild>
+                            <Link to="/tasks">
+                              <KanbanSquare className="size-3.5" />
+                              去任务看板新建或让 AI 拆解
+                            </Link>
+                          </Button>
+                        </div>
+                      ) : (
+                        <div className="space-y-2">
+                          {stageTasks
+                            .filter((t) =>
+                              activeStage.id === 'coding' ? t.status !== 'done' : true,
+                            )
+                            .slice(0, 4)
+                            .map((t) => (
+                              <div
+                                key={t.taskKey}
+                                className="flex items-center justify-between gap-2 rounded-lg border border-border p-2.5 text-xs"
+                              >
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="font-mono text-[11px] text-muted-foreground">
+                                      {t.taskKey}
+                                    </span>
+                                    <PriorityBadge priority={t.priority} />
+                                    <TaskStatusBadge status={t.status} />
+                                  </div>
+                                  <div className="mt-1 font-medium truncate">{t.title}</div>
+                                </div>
+                                {t.status !== 'done' && (
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    className="h-7 text-[11px] shrink-0"
+                                    onClick={() =>
+                                      quickTaskStatusMutation.mutate({
+                                        taskKey: t.taskKey,
+                                        status: 'done',
+                                      })
+                                    }
+                                  >
+                                    <Check className="size-3" />
+                                    标为完成
+                                  </Button>
+                                )}
+                              </div>
+                            ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {activeStage.id === 'verification' && (
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-4 gap-2">
+                        <div className="rounded-lg border border-border bg-muted/20 p-2.5 text-center">
+                          <div className="font-mono text-lg font-bold tabular-nums">
+                            {overview.testStats.plannedTotal}
+                          </div>
+                          <div className="text-[11px] text-muted-foreground">计划用例</div>
+                        </div>
+                        <div className="rounded-lg border border-border bg-muted/20 p-2.5 text-center">
+                          <div className="font-mono text-lg font-bold tabular-nums">
+                            {overview.testStats.runCount}
+                          </div>
+                          <div className="text-[11px] text-muted-foreground">执行轮次</div>
+                        </div>
+                        <div className="rounded-lg border border-border bg-muted/20 p-2.5 text-center">
+                          <div className="font-mono text-lg font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                            {overview.testStats.runCount > 0
+                              ? `${overview.testStats.overallPassRate}%`
+                              : '—'}
+                          </div>
+                          <div className="text-[11px] text-muted-foreground">有效通过率</div>
+                        </div>
+                        <div className="rounded-lg border border-border bg-muted/20 p-2.5 text-center">
+                          <div
+                            className={cn(
+                              'font-mono text-lg font-bold',
+                              overview.gatePassed
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : 'text-rose-600 dark:text-rose-400',
+                            )}
+                          >
+                            {overview.gatePassed ? 'PASS' : 'BLOCK'}
+                          </div>
+                          <div className="text-[11px] text-muted-foreground">质量门禁</div>
+                        </div>
+                      </div>
+
+                      <div className="rounded-lg border border-border bg-muted/20 p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div>
+                          <div className="font-semibold">
+                            {overview.testStats.runCount === 0
+                              ? `已入库 ${overview.testStats.plannedTotal} 条用例，等待首次自动化执行上报`
+                              : overview.gatePassed
+                                ? '所有质量门禁已通过，可以进入阶段 06 人类验收发布'
+                                : `仍有 ${overview.testStats.failed} 条失败用例，建议前往 AI 诊断中心修复闭环`}
+                          </div>
+                          <p className="mt-0.5 text-[11px] text-muted-foreground">
+                            通过 <code className="font-mono">testlens sync</code> 或{' '}
+                            <code className="font-mono">testlens watch</code> 自动上报测试报告与截图。
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Button size="sm" variant="outline" asChild>
+                            <Link to="/cases">
+                              <ListChecks className="size-3.5" />
+                              模块用例库
+                            </Link>
+                          </Button>
+                          <Button size="sm" variant="outline" asChild>
+                            <Link to="/quality">测试质量大盘</Link>
+                          </Button>
+                          {overview.testStats.failed > 0 && (
+                            <Button size="sm" asChild>
+                              <Link to="/triage">去修复闭环</Link>
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {activeStage.id === 'release' && (
+                    <div className="space-y-3">
+                      <div
+                        className={cn(
+                          'flex items-start gap-3 rounded-lg border p-3.5',
+                          overview.gatePassed && overview.decisionStats.pending === 0
+                            ? 'border-emerald-500/35 bg-emerald-500/[0.06]'
+                            : 'border-amber-500/40 bg-amber-500/[0.06]',
+                        )}
+                      >
+                        {overview.gatePassed && overview.decisionStats.pending === 0 ? (
+                          <ShieldCheck className="mt-0.5 size-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                        ) : (
+                          <ShieldAlert className="mt-0.5 size-5 shrink-0 text-amber-600 dark:text-amber-400" />
+                        )}
+                        <div className="space-y-1 text-xs">
+                          <div className="font-semibold">
+                            {overview.versionStatus === 'released'
+                              ? `版本 ${overview.versionName} 已正式发布`
+                              : overview.gatePassed && overview.decisionStats.pending === 0
+                                ? `版本 ${overview.versionName} 已具备人类验收发布条件`
+                                : '尚有前置门禁或待拍板事项未清零，请先核对后再发布'}
+                          </div>
+                          <p className="text-[11px] text-muted-foreground">
+                            任务完成 {overview.taskStats.done}/{overview.taskStats.total} · 待拍板决策{' '}
+                            {overview.decisionStats.pending} · 质量门禁{' '}
+                            {overview.gatePassed ? '通过' : '未通过'}
+                          </p>
+                        </div>
+                      </div>
+                      <Button size="sm" asChild>
+                        <Link to="/release">
+                          <Rocket className="size-3.5" />
+                          进入发布与人类验收中心（导出交付报告）
+                          <ArrowRight className="size-3.5" />
+                        </Link>
+                      </Button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Right 5 cols: Focused Stage Checklist */}
+                <div className="lg:col-span-5 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold">本阶段检查清单</span>
+                    <span className="text-[11px] text-muted-foreground">点击勾选实时保存</span>
+                  </div>
+                  <div className="space-y-1.5">
+                    {activeStage.checklist.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => handleToggleChecklist(item.id)}
+                        className={cn(
+                          'flex w-full items-start gap-2.5 rounded-lg border p-2.5 text-left text-xs transition-colors cursor-pointer',
+                          item.done
+                            ? 'border-emerald-500/30 bg-emerald-500/[0.06]'
+                            : 'border-border bg-card hover:bg-accent/40',
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            'mt-0.5 flex size-4 shrink-0 items-center justify-center rounded border',
+                            item.done
+                              ? 'border-emerald-500 bg-emerald-500 text-white'
+                              : 'border-muted-foreground/40 bg-background',
+                          )}
+                        >
+                          {item.done && <Check className="size-3" />}
+                        </span>
+                        <span className={cn('flex-1', item.done && 'line-through text-muted-foreground')}>
+                          {item.label}
+                          {item.required === false && (
+                            <span className="ml-1 text-[10px] text-muted-foreground">（可选）</span>
+                          )}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
-              <div className="flex items-center gap-2">
-                <FileText className="size-3.5 shrink-0 text-muted-foreground" />
+            </TabsContent>
+
+            {/* INNER TAB 2: Editable Stage Summary + Human/AI Roles (Shown on demand) */}
+            <TabsContent value="notes" className="mt-4 space-y-4">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="rounded-lg border border-border bg-muted/25 p-3">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold">
+                    <UserCheck className="size-3.5 text-emerald-500" />
+                    人类这一步重点看什么
+                  </div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
+                    {activeStage.humanRole}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-border bg-muted/25 p-3">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold">
+                    <Bot className="size-3.5 text-sky-500" />
+                    AI 编程工具这一步做什么
+                  </div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
+                    {activeStage.aiRole}
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-2.5 rounded-lg border border-border p-3.5">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-semibold">本阶段人类可读产出摘要</span>
+                  <span className="text-[10px] text-muted-foreground">
+                    最近更新：{activeStage.updatedBy} · {formatDateTime(activeStage.updatedAt)}
+                  </span>
+                </div>
                 <Input
                   className="h-8 font-mono text-xs"
-                  placeholder="关联文档路径（可选，如 docs/PRD.md 或 docs/ARCHITECTURE.md）"
+                  placeholder="关联文档路径（如 docs/PRD.md）"
                   value={stageDocRef}
                   onChange={(e) => setStageDocRef(e.target.value)}
                 />
-              </div>
-              <Textarea
-                rows={3}
-                className="text-xs"
-                placeholder="用几句话记录本阶段的核心结论，或让 AI 通过 testlens lifecycle stage 命令自动同步写入..."
-                value={stageSummary}
-                onChange={(e) => setStageSummary(e.target.value)}
-              />
-              <div className="flex items-center justify-between">
-                <div className="flex flex-wrap items-center gap-1">
-                  {activeStage.deliverables.map((d) => (
-                    <Badge key={d} variant="muted" className="text-[10px]">
-                      产出：{d}
-                    </Badge>
-                  ))}
-                </div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() =>
-                    updateStageMutation.mutate({
-                      stageId: activeStage.id,
-                      summary: stageSummary,
-                      docRef: stageDocRef,
-                    })
-                  }
-                  disabled={updateStageMutation.isPending}
-                >
-                  <Save className="size-3.5" />
-                  保存摘要
-                </Button>
-              </div>
-            </div>
-          </div>
-
-          {/* Right: Interactive Stage Checklist */}
-          <div className="space-y-2.5 lg:col-span-5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold">
-                阶段检查清单（{activeStage.checklistDone}/{activeStage.checklistTotal}）
-              </span>
-              <span className="text-[11px] text-muted-foreground">点击勾选实时保存</span>
-            </div>
-            <div className="space-y-2">
-              {activeStage.checklist.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => handleToggleChecklist(item.id)}
-                  className={cn(
-                    'flex w-full items-start gap-2.5 rounded-lg border p-2.5 text-left text-xs transition-colors cursor-pointer',
-                    item.done
-                      ? 'border-emerald-500/30 bg-emerald-500/[0.06]'
-                      : 'border-border bg-card hover:bg-accent/40',
-                  )}
-                >
-                  <span
-                    className={cn(
-                      'mt-0.5 flex size-4 shrink-0 items-center justify-center rounded border',
-                      item.done
-                        ? 'border-emerald-500 bg-emerald-500 text-white'
-                        : 'border-muted-foreground/40 bg-background',
-                    )}
-                  >
-                    {item.done && <Check className="size-3" />}
-                  </span>
-                  <div className="flex-1">
-                    <span className={cn(item.done && 'line-through text-muted-foreground')}>
-                      {item.label}
-                    </span>
-                    {item.required === false && (
-                      <span className="ml-1.5 text-[10px] text-muted-foreground">（可选）</span>
-                    )}
+                <Textarea
+                  rows={3}
+                  className="text-xs"
+                  placeholder="用几句话记录本阶段结论，或让 AI 通过 testlens lifecycle stage 自动同步..."
+                  value={stageSummary}
+                  onChange={(e) => setStageSummary(e.target.value)}
+                />
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap gap-1">
+                    {activeStage.deliverables.map((d) => (
+                      <Badge key={d} variant="muted" className="text-[10px]">
+                        {d}
+                      </Badge>
+                    ))}
                   </div>
-                </button>
-              ))}
-            </div>
-          </div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      updateStageMutation.mutate({
+                        stageId: activeStage.id,
+                        summary: stageSummary,
+                        docRef: stageDocRef,
+                      })
+                    }
+                    disabled={updateStageMutation.isPending}
+                  >
+                    <Save className="size-3.5" />
+                    保存摘要
+                  </Button>
+                </div>
+              </div>
+            </TabsContent>
+          </Tabs>
         </CardContent>
       </Card>
 
-      {/* Middle 2-Column Human Focus: Action Center + Feature Delivery Radar */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        {/* Left: Human Action Center */}
-        <Card className="lg:col-span-5">
-          <CardHeader className="pb-2">
-            <div className="flex items-center justify-between">
-              <div>
-                <CardTitle className="flex items-center gap-1.5">
-                  <AlertCircle className="size-4 text-amber-500" />
-                  需要我关注与拍板（{overview.humanActionItems.length}）
-                </CardTitle>
-                <CardDescription>
-                  聚合待拍板决策、阻塞/待验收任务、高风险用例与失败聚类
-                </CardDescription>
-              </div>
-              <Button size="sm" variant="ghost" asChild>
-                <Link to="/tasks?tab=decisions">全部决策</Link>
-              </Button>
-            </div>
-          </CardHeader>
-          <CardContent className="space-y-2.5">
-            {overview.humanActionItems.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-emerald-500/30 bg-emerald-500/[0.04] p-6 text-center space-y-1">
-                <CheckCircle2 className="mx-auto size-6 text-emerald-500" />
-                <div className="text-xs font-semibold text-emerald-700 dark:text-emerald-300">
-                  当前无阻塞或待拍板事项
-                </div>
-                <p className="text-[11px] text-muted-foreground">
-                  项目推进顺畅，可按上方 6 阶段引导继续迭代。
-                </p>
-              </div>
-            ) : (
-              overview.humanActionItems.map((item) => (
-                <div
-                  key={item.id}
-                  className={cn(
-                    'rounded-lg border p-3 space-y-2',
-                    item.severity === 'high'
-                      ? 'border-rose-500/30 bg-rose-500/[0.04]'
-                      : item.severity === 'medium'
-                        ? 'border-amber-500/30 bg-amber-500/[0.04]'
-                        : 'border-emerald-500/30 bg-emerald-500/[0.04]',
-                  )}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="text-xs font-semibold leading-snug">{item.title}</div>
-                    <Badge
-                      variant={
-                        item.severity === 'high'
-                          ? 'failed'
-                          : item.severity === 'medium'
-                            ? 'flaky'
-                            : 'passed'
-                      }
-                      className="shrink-0 text-[10px]"
-                    >
-                      {item.severity === 'high' ? '需优先处理' : item.severity === 'medium' ? '待确认' : '就绪'}
-                    </Badge>
-                  </div>
-                  <p className="text-[11px] text-muted-foreground line-clamp-2">{item.detail}</p>
-                  <div className="flex items-center justify-end gap-1.5">
-                    {item.kind === 'decision' && item.refKey && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="h-7 text-[11px]"
-                        onClick={() => quickApproveDecisionMutation.mutate(item.refKey!)}
-                        disabled={quickApproveDecisionMutation.isPending}
-                      >
-                        <Check className="size-3" />
-                        一键批准
-                      </Button>
-                    )}
-                    <Button size="sm" variant="outline" className="h-7 text-[11px]" asChild>
-                      <Link to={item.targetPath}>
-                        {item.actionLabel}
-                        <ArrowRight className="size-3" />
-                      </Link>
-                    </Button>
-                  </div>
-                </div>
-              ))
-            )}
-          </CardContent>
-        </Card>
-
-        {/* Right: Feature Delivery Radar */}
-        <Card className="lg:col-span-7">
-          <CardHeader className="pb-2">
-            <div className="flex items-center justify-between">
-              <div>
-                <CardTitle>功能模块交付进度一览（{overview.moduleDelivery.length}）</CardTitle>
-                <CardDescription>
-                  打通「开发任务 × 测试用例 × 通过率」，点击任意模块直达其测试用例详情
-                </CardDescription>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <Button size="sm" variant="ghost" asChild>
-                  <Link to="/tasks">任务看板</Link>
-                </Button>
-                <Button size="sm" variant="ghost" asChild>
-                  <Link to="/cases">模块用例</Link>
-                </Button>
-              </div>
-            </div>
-          </CardHeader>
-          <CardContent className="space-y-2">
-            {overview.moduleDelivery.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-border p-8 text-center text-xs text-muted-foreground">
-                暂无功能模块，请在「阶段 1：需求定界」拆解模块或在测试用例库新建模块。
-              </div>
-            ) : (
-              overview.moduleDelivery.map((m) => (
-                <Link
-                  key={m.featureKey}
-                  to={`/cases?feature=${encodeURIComponent(m.featureKey)}`}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-3 transition-colors hover:border-primary/50 hover:bg-muted/30"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="truncate text-xs font-semibold text-foreground">
-                        {m.featureName}
-                      </span>
-                      <span className="font-mono text-[10px] text-muted-foreground">
-                        {m.featureKey}
-                      </span>
-                    </div>
-                    {m.description && (
-                      <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
-                        {m.description}
-                      </p>
-                    )}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono tabular-nums">
-                    <span className="rounded bg-muted px-2 py-0.5 text-muted-foreground">
-                      任务 {m.tasksDone}/{m.tasksTotal}
-                    </span>
-                    <span className="rounded bg-muted px-2 py-0.5 text-muted-foreground">
-                      测试 {m.casesPassed}/{m.casesTotal}
-                    </span>
-                    <Badge
-                      variant={
-                        m.readiness === 'ready'
-                          ? 'passed'
-                          : m.readiness === 'at_risk'
-                            ? 'failed'
-                            : m.readiness === 'in_progress'
-                              ? 'info'
-                              : 'muted'
-                      }
-                    >
-                      {m.readiness === 'ready'
-                        ? '已就绪'
-                        : m.readiness === 'at_risk'
-                          ? '有风险'
-                          : m.readiness === 'in_progress'
-                            ? '推进中'
-                            : '未开始'}
-                    </Badge>
-                  </div>
-                </Link>
-              ))
-            )}
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Bottom: Human-Readable Development Storyline */}
+      {/* 4. Secondary Context Panel — Single Switchable Tabbed Container (No Vertical Dump!) */}
       <Card>
-        <CardHeader className="pb-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <CardTitle className="flex items-center gap-1.5">
-                <History className="size-4 text-primary" />
-                项目演进故事线（Storyline）
-              </CardTitle>
-              <CardDescription>
-                自动串联阶段流转、任务完成、人类拍板、测试上报与 AI 修复，一眼回看项目怎么走到现在
-              </CardDescription>
-            </div>
-          </div>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {/* Quick Milestone / Note Composer */}
-          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/20 p-2.5">
-            <MessageSquarePlus className="size-4 shrink-0 text-muted-foreground ml-1" />
-            <Input
-              className="flex-1 min-w-[200px] h-8 text-xs bg-background"
-              placeholder="记录一条项目里程碑或开发备忘（例如：已确认登录采用手机号验证码方案）..."
-              value={noteTitle}
-              onChange={(e) => setNoteTitle(e.target.value)}
-            />
-            <Input
-              className="w-full sm:w-64 h-8 text-xs bg-background"
-              placeholder="补充说明（可选）"
-              value={noteDetail}
-              onChange={(e) => setNoteDetail(e.target.value)}
-            />
-            <Button
-              size="sm"
-              onClick={() => addNoteMutation.mutate()}
-              disabled={!noteTitle.trim() || addNoteMutation.isPending}
-            >
-              记录动态
-            </Button>
-          </div>
+        <CardContent className="p-4">
+          <Tabs
+            value={contextTab}
+            onValueChange={(v) => {
+              setContextTab(v as 'actions' | 'modules' | 'storyline');
+            }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-border">
+              <TabsList>
+                <TabsTrigger value="actions">
+                  <AlertCircle className="size-3.5" />
+                  待我关注与拍板 ({overview.humanActionItems.length})
+                </TabsTrigger>
+                <TabsTrigger value="modules">
+                  <Folders className="size-3.5" />
+                  功能模块交付 ({overview.moduleDelivery.length})
+                </TabsTrigger>
+                <TabsTrigger value="storyline">
+                  <History className="size-3.5" />
+                  项目故事线 ({overview.recentEvents.length})
+                </TabsTrigger>
+              </TabsList>
 
-          {overview.recentEvents.length === 0 ? (
-            <div className="py-6 text-center text-xs text-muted-foreground">
-              暂无动态记录。更新阶段状态、推进任务或让 AI 通过 CLI 上报进度后，这里会自动形成清晰的时间线。
+              <div className="flex items-center gap-1.5">
+                {contextTab === 'actions' && (
+                  <Button size="sm" variant="ghost" className="h-7 text-xs" asChild>
+                    <Link to="/tasks?tab=decisions">
+                      <Scale className="size-3.5" />
+                      决策中心
+                    </Link>
+                  </Button>
+                )}
+                {contextTab === 'modules' && (
+                  <Button size="sm" variant="ghost" className="h-7 text-xs" asChild>
+                    <Link to="/cases">
+                      模块用例库
+                      <ArrowRight className="size-3" />
+                    </Link>
+                  </Button>
+                )}
+              </div>
             </div>
-          ) : (
-            <div className="space-y-2">
-              {overview.recentEvents.map((ev) => (
-                <div
-                  key={ev.id}
-                  className="flex items-start justify-between gap-3 rounded-lg border border-border/70 px-3 py-2 text-xs"
-                >
-                  <div className="flex items-start gap-2.5 min-w-0">
-                    <Badge variant="outline" className="mt-0.5 shrink-0 font-mono text-[10px]">
-                      {LIFECYCLE_STAGES_CATALOG.find((s) => s.id === ev.stageId)?.shortTitle ?? ev.stageId}
-                    </Badge>
-                    <div className="min-w-0">
-                      <div className="font-medium text-foreground">{ev.title}</div>
-                      {ev.detail && (
-                        <p className="mt-0.5 text-[11px] text-muted-foreground">{ev.detail}</p>
+
+            {/* Tab A: Human Actions */}
+            <TabsContent value="actions" className="mt-3 space-y-2">
+              {overview.humanActionItems.length === 0 ? (
+                <div className="py-6 text-center text-xs text-muted-foreground flex items-center justify-center gap-2">
+                  <CheckCircle2 className="size-4 text-emerald-500" />
+                  <span>当前无待拍板或阻塞事项，可专注推进当前阶段。</span>
+                </div>
+              ) : (
+                overview.humanActionItems.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border px-3 py-2.5 text-xs"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <Badge
+                          variant={
+                            item.severity === 'high'
+                              ? 'failed'
+                              : item.severity === 'medium'
+                                ? 'flaky'
+                                : 'passed'
+                          }
+                          className="text-[10px]"
+                        >
+                          {item.severity === 'high' ? '优先' : item.severity === 'medium' ? '待确认' : '就绪'}
+                        </Badge>
+                        <span className="font-medium truncate">{item.title}</span>
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-muted-foreground truncate">{item.detail}</p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {item.kind === 'decision' && item.refKey && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-7 text-[11px]"
+                          onClick={() => quickApproveDecisionMutation.mutate(item.refKey!)}
+                        >
+                          <Check className="size-3" />
+                          批准
+                        </Button>
                       )}
+                      <Button size="sm" variant="outline" className="h-7 text-[11px]" asChild>
+                        <Link to={item.targetPath}>
+                          {item.actionLabel}
+                          <ArrowRight className="size-3" />
+                        </Link>
+                      </Button>
                     </div>
                   </div>
-                  <div className="shrink-0 text-right text-[10px] text-muted-foreground tabular-nums">
-                    <div>{ev.actor}</div>
-                    <div>{formatDateTime(ev.createdAt)}</div>
-                  </div>
+                ))
+              )}
+            </TabsContent>
+
+            {/* Tab B: Module Delivery */}
+            <TabsContent value="modules" className="mt-3">
+              {overview.moduleDelivery.length === 0 ? (
+                <div className="py-6 text-center text-xs text-muted-foreground">
+                  暂无功能模块。
                 </div>
-              ))}
-            </div>
-          )}
+              ) : (
+                <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+                  {overview.moduleDelivery.map((m) => (
+                    <Link
+                      key={m.featureKey}
+                      to={`/cases?feature=${encodeURIComponent(m.featureKey)}`}
+                      className="flex items-center justify-between gap-3 rounded-lg border border-border px-3 py-2.5 transition-colors hover:border-primary/50 hover:bg-muted/30"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-medium truncate">{m.featureName}</div>
+                        <div className="font-mono text-[10px] text-muted-foreground">{m.featureKey}</div>
+                      </div>
+                      <div className="flex items-center gap-1.5 text-[11px] font-mono shrink-0">
+                        <span className="text-muted-foreground">
+                          任务 {m.tasksDone}/{m.tasksTotal}
+                        </span>
+                        <span className="text-muted-foreground">·</span>
+                        <span className="text-muted-foreground">
+                          测试 {m.casesPassed}/{m.casesTotal}
+                        </span>
+                        <Badge
+                          variant={
+                            m.readiness === 'ready'
+                              ? 'passed'
+                              : m.readiness === 'at_risk'
+                                ? 'failed'
+                                : m.readiness === 'in_progress'
+                                  ? 'info'
+                                  : 'muted'
+                          }
+                          className="text-[10px]"
+                        >
+                          {m.readiness === 'ready'
+                            ? '就绪'
+                            : m.readiness === 'at_risk'
+                              ? '有风险'
+                              : m.readiness === 'in_progress'
+                                ? '推进中'
+                                : '未开始'}
+                        </Badge>
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+              )}
+            </TabsContent>
+
+            {/* Tab C: Storyline */}
+            <TabsContent value="storyline" className="mt-3 space-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <MessageSquarePlus className="size-4 shrink-0 text-muted-foreground" />
+                <Input
+                  className="flex-1 min-w-[200px] h-8 text-xs"
+                  placeholder="快速记录一条里程碑动态..."
+                  value={noteTitle}
+                  onChange={(e) => setNoteTitle(e.target.value)}
+                />
+                <Input
+                  className="w-full sm:w-56 h-8 text-xs"
+                  placeholder="补充说明（可选）"
+                  value={noteDetail}
+                  onChange={(e) => setNoteDetail(e.target.value)}
+                />
+                <Button
+                  size="sm"
+                  onClick={() => addNoteMutation.mutate()}
+                  disabled={!noteTitle.trim() || addNoteMutation.isPending}
+                >
+                  记录
+                </Button>
+              </div>
+              {overview.recentEvents.length === 0 ? (
+                <div className="py-4 text-center text-xs text-muted-foreground">
+                  暂无动态记录；提交 Git 或推进阶段后将自动沉淀在这里。
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  {overview.recentEvents.slice(0, 8).map((ev) => (
+                    <div
+                      key={ev.id}
+                      className="flex items-center justify-between gap-3 rounded-lg border border-border/70 px-3 py-2 text-xs"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Badge variant="outline" className="shrink-0 font-mono text-[10px]">
+                          {LIFECYCLE_STAGES_CATALOG.find((s) => s.id === ev.stageId)?.shortTitle ?? ev.stageId}
+                        </Badge>
+                        <span className="font-medium truncate">{ev.title}</span>
+                      </div>
+                      <span className="shrink-0 text-[10px] text-muted-foreground tabular-nums">
+                        {ev.actor} · {formatDateTime(ev.createdAt)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </TabsContent>
+          </Tabs>
         </CardContent>
       </Card>
     </div>
