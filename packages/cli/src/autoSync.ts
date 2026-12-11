@@ -17,6 +17,33 @@ import { parseReportFile, type SupportedFramework } from './adapters/index.js';
 
 const GIT_HOOK_START = '# >>> VIBELENS AUTO-SYNC START >>>';
 const GIT_HOOK_END = '# <<< VIBELENS AUTO-SYNC END <<<';
+const LEGACY_GIT_HOOK_START = '# >>> TESTLENS AUTO-SYNC START >>>';
+const LEGACY_GIT_HOOK_END = '# <<< TESTLENS AUTO-SYNC END <<<';
+const LEGACY_ALWAYS_ON_START = '<!-- TESTLENS:AUTO-SYNC:START -->';
+const LEGACY_ALWAYS_ON_END = '<!-- TESTLENS:AUTO-SYNC:END -->';
+
+const LEGACY_SKILL_PATHS: Record<string, string> = {
+  agents: '.agents/skills/testlens',
+  claude: '.claude/skills/testlens',
+  codex: '.codex/skills/testlens',
+  cursor: '.cursor/rules/testlens.mdc',
+};
+
+export function cleanupLegacySkillArtifacts(targetDir: string, targetIds?: string[]): string[] {
+  const dir = path.resolve(targetDir);
+  const ids = targetIds ?? Object.keys(LEGACY_SKILL_PATHS);
+  const removed: string[] = [];
+  for (const id of ids) {
+    const rel = LEGACY_SKILL_PATHS[id];
+    if (!rel) continue;
+    const fullPath = path.join(dir, rel);
+    if (fs.existsSync(fullPath)) {
+      fs.rmSync(fullPath, { recursive: true, force: true });
+      removed.push(fullPath);
+    }
+  }
+  return removed;
+}
 
 const DEFAULT_REPORT_CANDIDATES: Array<{ framework: SupportedFramework; relativePath: string }> = [
   { framework: 'playwright', relativePath: 'playwright-report.json' },
@@ -119,9 +146,19 @@ function toPosixPath(p: string): string {
 function isManagedClaudeHookCommand(cmd: unknown): boolean {
   if (typeof cmd !== 'string') return false;
   return (
-    cmd.includes('vibelens') &&
+    /(vibelens|testlens)/i.test(cmd) &&
     (cmd.includes(' sync') || cmd.includes('bin.js" sync') || cmd.includes('bin.js sync'))
   );
+}
+
+function isGlobalVibelensOnPath(): boolean {
+  try {
+    const checker = process.platform === 'win32' ? 'where vibelens' : 'command -v vibelens';
+    execSync(checker, { stdio: ['ignore', 'ignore', 'ignore'] });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 interface ClaudeHookEntry {
@@ -146,8 +183,11 @@ export function installClaudeHooks(targetDir: string, cliBinPath: string): strin
     }
   }
   const posixBin = toPosixPath(cliBinPath);
-  const stopCmd = `node "${posixBin}" sync --quiet`;
-  const bashCmd = `node "${posixBin}" sync --reports --quiet`;
+  const useGlobalBin = isGlobalVibelensOnPath();
+  const stopCmd = useGlobalBin ? 'vibelens sync --quiet' : `node "${posixBin}" sync --quiet`;
+  const bashCmd = useGlobalBin
+    ? 'vibelens sync --reports --quiet'
+    : `node "${posixBin}" sync --reports --quiet`;
 
   settings.hooks = settings.hooks ?? {};
 
@@ -233,8 +273,14 @@ elif [ -f "${posixBin}" ]; then
 fi
 ${GIT_HOOK_END}`;
 
-  const existing = fs.existsSync(hookPath) ? fs.readFileSync(hookPath, 'utf-8') : '#!/bin/sh\n';
-  const next = upsertManagedBlock(existing, GIT_HOOK_START, GIT_HOOK_END, block);
+  const existingRaw = fs.existsSync(hookPath) ? fs.readFileSync(hookPath, 'utf-8') : '#!/bin/sh\n';
+  const cleaned = removeManagedBlock(
+    existingRaw,
+    LEGACY_GIT_HOOK_START,
+    LEGACY_GIT_HOOK_END,
+  ).content;
+  const baseContent = cleaned.trim() ? cleaned : '#!/bin/sh\n';
+  const next = upsertManagedBlock(baseContent, GIT_HOOK_START, GIT_HOOK_END, block);
   fs.writeFileSync(hookPath, next, 'utf-8');
   try {
     fs.chmodSync(hookPath, 0o755);
@@ -257,7 +303,14 @@ export function removeGitPostCommitHook(targetDir: string): boolean {
   if (!fs.existsSync(hookPath)) return false;
 
   const existing = fs.readFileSync(hookPath, 'utf-8');
-  const { content, removed } = removeManagedBlock(existing, GIT_HOOK_START, GIT_HOOK_END);
+  const firstPass = removeManagedBlock(existing, GIT_HOOK_START, GIT_HOOK_END);
+  const secondPass = removeManagedBlock(
+    firstPass.content,
+    LEGACY_GIT_HOOK_START,
+    LEGACY_GIT_HOOK_END,
+  );
+  const content = secondPass.content;
+  const removed = firstPass.removed || secondPass.removed;
   if (!removed) return false;
   if (!content.trim() || content.trim() === '#!/bin/sh') {
     fs.unlinkSync(hookPath);
@@ -283,7 +336,8 @@ export function enableAutoSync(opts: {
 }): AutoEnableResult {
   const targetDir = path.resolve(opts.targetDir);
 
-  // 1. Install all 4 Skill targets (including Cursor with alwaysApply: true)
+  // 1. Install all 4 Skill targets (including Cursor with alwaysApply: true) & remove legacy testlens skills
+  cleanupLegacySkillArtifacts(targetDir);
   const installedSkills: Array<{ target: string; path: string }> = [];
   for (const t of SKILL_TARGETS) {
     const dest = path.join(targetDir, t.relativePath);
@@ -293,12 +347,17 @@ export function enableAutoSync(opts: {
     installedSkills.push({ target: t.id, path: dest });
   }
 
-  // 2. Inject Always-On rules into AGENTS.md and CLAUDE.md
+  // 2. Inject Always-On rules into AGENTS.md and CLAUDE.md (replacing any legacy TESTLENS block)
   const rulesBlock = renderAlwaysOnAgentRules();
   const alwaysOnFiles: string[] = [];
   for (const filename of ['AGENTS.md', 'CLAUDE.md']) {
     const filePath = path.join(targetDir, filename);
-    const existing = fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf-8') : '';
+    const existingRaw = fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf-8') : '';
+    const existing = removeManagedBlock(
+      existingRaw,
+      LEGACY_ALWAYS_ON_START,
+      LEGACY_ALWAYS_ON_END,
+    ).content;
     const updated = upsertManagedBlock(
       existing,
       ALWAYS_ON_BLOCK_START,
@@ -340,11 +399,10 @@ export function disableAutoSync(targetDir: string): {
     const filePath = path.join(dir, filename);
     if (!fs.existsSync(filePath)) continue;
     const existing = fs.readFileSync(filePath, 'utf-8');
-    const { content, removed } = removeManagedBlock(
-      existing,
-      ALWAYS_ON_BLOCK_START,
-      ALWAYS_ON_BLOCK_END,
-    );
+    const first = removeManagedBlock(existing, ALWAYS_ON_BLOCK_START, ALWAYS_ON_BLOCK_END);
+    const second = removeManagedBlock(first.content, LEGACY_ALWAYS_ON_START, LEGACY_ALWAYS_ON_END);
+    const content = second.content;
+    const removed = first.removed || second.removed;
     if (removed) {
       removedFromAlwaysOn.push(filePath);
       if (!content.trim()) {

@@ -16,7 +16,8 @@
     "seed": "pnpm --filter @vibelens/server seed",
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck",
-    "cli": "node packages/cli/dist/bin.js"
+    "cli": "node packages/cli/dist/bin.js",
+    "cli:install": "node scripts/install-cli.mjs"
   },
   "devDependencies": {
     "tsx": "^4.19.3",

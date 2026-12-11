@@ -56,8 +56,8 @@ pnpm dev
 ## 本地 AI 编程工具 CLI 接入
 
 ```bash
-# 1. 全局链接 CLI（可选，也可直接运行 node packages/cli/dist/bin.js）
-pnpm --filter @vibelens/cli link --global
+# 1. 全局注册 vibelens CLI 命令（Windows / macOS / Linux 通用）
+pnpm cli:install
 
 # 2. 在被测项目根目录初始化本地绑定
 vibelens init --project my-app --name "我的 VibeCoding 项目"

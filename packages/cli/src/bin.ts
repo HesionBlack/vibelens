@@ -29,6 +29,7 @@ import { resolveConnection, writeLocalConfig } from './config.js';
 import { VibelensClient } from './client.js';
 import { parseReportFile, type SupportedFramework } from './adapters/index.js';
 import {
+  cleanupLegacySkillArtifacts,
   disableAutoSync,
   enableAutoSync,
   getAutoSyncStatus,
@@ -1664,6 +1665,10 @@ skillCmd
       throw new Error(`不支持的 target: ${opts.target}，可选: agents, claude, codex, cursor, all`);
     }
 
+    const removedLegacy = cleanupLegacySkillArtifacts(
+      path.resolve(opts.dir),
+      targets.map((t) => t.id),
+    );
     const installed: Array<{ target: string; path: string }> = [];
     for (const t of targets) {
       const dest = path.resolve(opts.dir, t.relativePath);
@@ -1673,9 +1678,12 @@ skillCmd
       installed.push({ target: t.id, path: dest });
     }
 
-    outputData({ ok: true, installed }, opts.json, () => {
+    outputData({ ok: true, installed, removedLegacy }, opts.json, () => {
       for (const item of installed) {
         console.log(pc.green(`✓ 已安装 [${item.target}] Skill ->`), item.path);
+      }
+      if (removedLegacy.length > 0) {
+        console.log(pc.dim(`  已自动清理 ${removedLegacy.length} 处旧版 testlens Skill 文件`));
       }
     });
   });
