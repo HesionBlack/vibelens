@@ -20,11 +20,16 @@ description: Operate the local VibeLens testing visualization platform via the v
   ```bash
   vibelens lifecycle stage ideation --version v1.1 --status completed --doc docs/PRD.md --summary "已定界 4 个核心模块与非目标范围" --json
   ```
-- **同步与推进开发任务看板（并附上步骤日志与界面截图供人类验收）**：
+- **同步与推进开发任务看板（并附上步骤日志、动态 GIF 或界面截图供人类验收）**：
   ```bash
   vibelens task upsert --file .vibelens-tasks.json --version v1.1 --json
   vibelens task update TASK-01 --version v1.1 --status in_progress --json
-  vibelens task evidence TASK-01 --version v1.1 --title "1440px 与 390px 页面走查" --status passed --log "scrollWidth <= innerWidth, 0 console errors" --screenshot ./walkthrough.png --json
+  # 方式 A：上传多帧 PNG 自动合成循环动态 GIF（推荐：一条动图展示完整走查交互）
+  vibelens task evidence TASK-01 --version v1.1 --title "1440px 与 390px 全流程交互走查" --status passed --log "scrollWidth <= innerWidth, 0 console errors" --frames ./step1.png,./step2.png,./step3.png --delay 1200 --json
+  # 方式 B：直接上传已有 .gif 动图 / .png 截图 / .webm/.mp4 录屏
+  vibelens task evidence TASK-01 --version v1.1 --title "主流程走查动图" --status passed --screenshot ./walkthrough.gif --json
+  # 方式 C：独立合成多帧 PNG 为本地 .gif 文件
+  vibelens gif create --frames ./shots-dir --out ./walkthrough.gif --delay 1200 --json
   vibelens task update TASK-01 --version v1.1 --status done --commit <git-sha> --json
   ```
 - **遇需求歧义、重大架构取舍或 PRD-代码冲突时，严禁盲猜，立即发起人类决策卡**：

@@ -1250,10 +1250,20 @@ export class LifecycleService {
     let screenshotPath = '';
     let screenshotUrl = '';
     if (input.screenshotBase64 && input.screenshotBase64.trim()) {
+      const extFromMime = (() => {
+        const m = (input.mimeType ?? 'image/png').toLowerCase();
+        if (m === 'image/gif') return 'gif';
+        if (m === 'image/jpeg' || m === 'image/jpg') return 'jpg';
+        if (m === 'image/webp') return 'webp';
+        if (m === 'image/svg+xml') return 'svg';
+        if (m === 'video/webm') return 'webm';
+        if (m === 'video/mp4') return 'mp4';
+        return 'png';
+      })();
       const saved = this.storage.saveScopedBase64({
         projectKey,
         scope: `${entityType}-${entityKey}`,
-        fileName: input.fileName || `step-${stepIndex}.png`,
+        fileName: input.fileName || `step-${stepIndex}.${extFromMime}`,
         contentBase64: input.screenshotBase64,
       });
       screenshotPath = saved.filePath;

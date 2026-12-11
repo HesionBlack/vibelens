@@ -56,11 +56,17 @@ function parsePlaywrightJson(raw: string, reportDir: string): IngestResultItem[]
 
         for (const att of attachments) {
           const contentType = att.contentType || 'application/octet-stream';
+          const inferKind = (ct: string, name?: string) => {
+            if (ct === 'image/gif' || /\.gif$/i.test(name || '')) return 'gif' as const;
+            if (ct.startsWith('video/') || /\.(webm|mp4)$/i.test(name || '')) return 'video' as const;
+            if (ct.startsWith('image/')) return 'screenshot' as const;
+            return 'raw_log' as const;
+          };
           if (att.path) {
             const b64 = readArtifactBase64(att.path, reportDir);
             if (b64) {
               artifacts.push({
-                kind: contentType.startsWith('image/') ? 'screenshot' : 'raw_log',
+                kind: inferKind(contentType, att.path),
                 label: att.name || path.basename(att.path),
                 fileName: path.basename(att.path),
                 mimeType: contentType,
@@ -69,7 +75,7 @@ function parsePlaywrightJson(raw: string, reportDir: string): IngestResultItem[]
             }
           } else if (att.body) {
             artifacts.push({
-              kind: contentType.startsWith('image/') ? 'screenshot' : 'raw_log',
+              kind: inferKind(contentType, att.name),
               label: att.name || 'attachment',
               fileName: `${att.name || 'attachment'}.bin`,
               mimeType: contentType,

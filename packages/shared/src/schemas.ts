@@ -280,6 +280,8 @@ export type TriageStatus = z.infer<typeof TriageStatusSchema>;
 export const ArtifactKindSchema = z.enum([
   'screenshot',
   'step_screenshot',
+  'gif',
+  'video',
   'visual_diff',
   'network_log',
   'console_log',

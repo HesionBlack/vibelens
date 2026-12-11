@@ -34,6 +34,18 @@ import {
   getAutoSyncStatus,
   runAutoSyncOnce,
 } from './autoSync.js';
+import { encodePngFilesToGif, resolveFramePaths } from './gifBuilder.js';
+
+function detectMediaMime(filePath: string): string {
+  const ext = path.extname(filePath).toLowerCase();
+  if (ext === '.gif') return 'image/gif';
+  if (ext === '.jpg' || ext === '.jpeg') return 'image/jpeg';
+  if (ext === '.webp') return 'image/webp';
+  if (ext === '.svg') return 'image/svg+xml';
+  if (ext === '.webm') return 'video/webm';
+  if (ext === '.mp4') return 'video/mp4';
+  return 'image/png';
+}
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -828,13 +840,16 @@ taskCmd
 
 taskCmd
   .command('evidence <taskKey>')
-  .description('为任务追加一条验证步骤日志与/或界面截图证据')
-  .requiredOption('--title <title>', '步骤标题（例如：1440px 桌面端 /team/dashboard 走查）')
+  .description('为任务追加验证步骤日志、界面截图、GIF 动图（或用 --frames 自动将多张 PNG 合成 GIF）')
+  .requiredOption('--title <title>', '步骤标题（例如：1440px 桌面端全流程动图走查）')
   .option('--version <versionName>', '目标版本号')
   .option('--step <number>', '步骤序号（留空自动递增）')
   .option('--status <status>', 'passed | failed | info | warning', 'passed')
   .option('--log <text>', '步骤验证日志/断言输出', '')
-  .option('--screenshot <filePath>', '本地界面截图文件路径（PNG/JPG/WebP）')
+  .option('--screenshot <filePath>', '本地截图 / GIF / 录屏文件路径（PNG/JPG/WebP/GIF/WebM/MP4）')
+  .option('--frames <paths>', '多张 PNG 路径（逗号分隔）或 PNG 目录，自动合成为循环播放的 GIF 动图上传')
+  .option('--delay <ms>', '使用 --frames 合成 GIF 时每帧停留毫秒数', '1200')
+  .option('--max-width <px>', '使用 --frames 合成 GIF 时的最大宽度像素', '960')
   .option('--by <actor>', '记录人/AI', 'ai-agent')
   .option('--json', 'JSON 输出', false)
   .action(
@@ -847,6 +862,9 @@ taskCmd
         status: string;
         log: string;
         screenshot?: string;
+        frames?: string;
+        delay: string;
+        maxWidth: string;
         by: string;
         json: boolean;
       },
@@ -856,17 +874,26 @@ taskCmd
       let screenshotBase64: string | undefined;
       let fileName: string | undefined;
       let mimeType = 'image/png';
-      if (opts.screenshot) {
+      let extraInfo = '';
+      if (opts.frames) {
+        const frameFiles = resolveFramePaths(opts.frames);
+        const built = encodePngFilesToGif(frameFiles, {
+          delayMs: Number(opts.delay) || 1200,
+          maxWidth: Number(opts.maxWidth) || 960,
+        });
+        screenshotBase64 = built.buffer.toString('base64');
+        fileName = `${taskKey.toLowerCase()}-walkthrough.gif`;
+        mimeType = 'image/gif';
+        extraInfo = `(自动合成 ${built.frameCount} 帧 GIF: ${built.width}x${built.height})`;
+      } else if (opts.screenshot) {
         const abs = path.resolve(opts.screenshot);
         if (!fs.existsSync(abs)) {
-          throw new Error(`截图文件不存在: ${abs}`);
+          throw new Error(`截图/动图文件不存在: ${abs}`);
         }
         screenshotBase64 = fs.readFileSync(abs).toString('base64');
         fileName = path.basename(abs);
-        const ext = path.extname(abs).toLowerCase();
-        if (ext === '.jpg' || ext === '.jpeg') mimeType = 'image/jpeg';
-        else if (ext === '.webp') mimeType = 'image/webp';
-        else if (ext === '.svg') mimeType = 'image/svg+xml';
+        mimeType = detectMediaMime(abs);
+        extraInfo = `(含附件 ${fileName})`;
       }
       const res = await ctx.client.post(
         `/api/v1/projects/${key}/tasks/${encodeURIComponent(taskKey)}/evidences`,
@@ -883,10 +910,7 @@ taskCmd
         },
       );
       outputData(res, opts.json, () => {
-        console.log(
-          pc.green(`✓ 已为 ${taskKey} 追加步骤证据：${opts.title}`),
-          fileName ? `(含截图 ${fileName})` : '',
-        );
+        console.log(pc.green(`✓ 已为 ${taskKey} 追加步骤证据：${opts.title}`), extraInfo);
       });
     },
   );
@@ -987,13 +1011,16 @@ decisionCmd
 
 decisionCmd
   .command('evidence <decisionKey>')
-  .description('为决策卡追加步骤验证日志、原型对比截图或界面走查截图')
-  .requiredOption('--title <title>', '证据标题（例如：方案 A 与方案 B 界面对比）')
+  .description('为决策卡追加步骤验证日志、原型对比截图或 GIF 动图（支持 --frames 多帧合成 GIF）')
+  .requiredOption('--title <title>', '证据标题（例如：方案 A 与方案 B 交互对比动图）')
   .option('--version <versionName>', '目标版本号')
   .option('--step <number>', '序号（留空自动递增）')
   .option('--status <status>', 'passed | failed | info | warning', 'info')
   .option('--log <text>', '详细说明/对比日志', '')
-  .option('--screenshot <filePath>', '本地截图文件路径（PNG/JPG/WebP）')
+  .option('--screenshot <filePath>', '本地截图 / GIF / 录屏文件路径（PNG/JPG/WebP/GIF/WebM/MP4）')
+  .option('--frames <paths>', '多张 PNG 路径（逗号分隔）或目录，自动合成为 GIF 动图')
+  .option('--delay <ms>', '合成 GIF 时每帧停留毫秒数', '1200')
+  .option('--max-width <px>', '合成 GIF 最大宽度像素', '960')
   .option('--by <actor>', '记录人/AI', 'ai-agent')
   .option('--json', 'JSON 输出', false)
   .action(
@@ -1006,6 +1033,9 @@ decisionCmd
         status: string;
         log: string;
         screenshot?: string;
+        frames?: string;
+        delay: string;
+        maxWidth: string;
         by: string;
         json: boolean;
       },
@@ -1015,17 +1045,26 @@ decisionCmd
       let screenshotBase64: string | undefined;
       let fileName: string | undefined;
       let mimeType = 'image/png';
-      if (opts.screenshot) {
+      let extraInfo = '';
+      if (opts.frames) {
+        const frameFiles = resolveFramePaths(opts.frames);
+        const built = encodePngFilesToGif(frameFiles, {
+          delayMs: Number(opts.delay) || 1200,
+          maxWidth: Number(opts.maxWidth) || 960,
+        });
+        screenshotBase64 = built.buffer.toString('base64');
+        fileName = `${decisionKey.toLowerCase()}-compare.gif`;
+        mimeType = 'image/gif';
+        extraInfo = `(自动合成 ${built.frameCount} 帧 GIF)`;
+      } else if (opts.screenshot) {
         const abs = path.resolve(opts.screenshot);
         if (!fs.existsSync(abs)) {
-          throw new Error(`截图文件不存在: ${abs}`);
+          throw new Error(`截图/动图文件不存在: ${abs}`);
         }
         screenshotBase64 = fs.readFileSync(abs).toString('base64');
         fileName = path.basename(abs);
-        const ext = path.extname(abs).toLowerCase();
-        if (ext === '.jpg' || ext === '.jpeg') mimeType = 'image/jpeg';
-        else if (ext === '.webp') mimeType = 'image/webp';
-        else if (ext === '.svg') mimeType = 'image/svg+xml';
+        mimeType = detectMediaMime(abs);
+        extraInfo = `(含附件 ${fileName})`;
       }
       const res = await ctx.client.post(
         `/api/v1/projects/${key}/decisions/${encodeURIComponent(decisionKey)}/evidences`,
@@ -1042,11 +1081,47 @@ decisionCmd
         },
       );
       outputData(res, opts.json, () => {
-        console.log(
-          pc.green(`✓ 已为决策 ${decisionKey} 追加证据：${opts.title}`),
-          fileName ? `(含截图 ${fileName})` : '',
-        );
+        console.log(pc.green(`✓ 已为决策 ${decisionKey} 追加证据：${opts.title}`), extraInfo);
       });
+    },
+  );
+
+const gifCmd = program.command('gif').description('将多张 PNG 步骤截图快速合成为循环播放的 GIF 动图');
+gifCmd
+  .command('create')
+  .requiredOption('--frames <paths>', '多张 PNG 路径（逗号分隔）或包含 PNG 的目录')
+  .requiredOption('--out <file>', '输出 GIF 文件路径（如 ./demo.gif）')
+  .option('--delay <ms>', '每帧停留毫秒数', '1200')
+  .option('--max-width <px>', '输出最大宽度像素', '960')
+  .option('--json', 'JSON 输出', false)
+  .action(
+    (opts: { frames: string; out: string; delay: string; maxWidth: string; json: boolean }) => {
+      const frameFiles = resolveFramePaths(opts.frames);
+      const built = encodePngFilesToGif(frameFiles, {
+        delayMs: Number(opts.delay) || 1200,
+        maxWidth: Number(opts.maxWidth) || 960,
+      });
+      const outPath = path.resolve(opts.out);
+      fs.mkdirSync(path.dirname(outPath), { recursive: true });
+      fs.writeFileSync(outPath, built.buffer);
+      outputData(
+        {
+          ok: true,
+          outPath,
+          frameCount: built.frameCount,
+          width: built.width,
+          height: built.height,
+          sizeBytes: built.buffer.length,
+        },
+        opts.json,
+        () => {
+          console.log(
+            pc.green(
+              `✓ 已合成 ${built.frameCount} 帧 GIF (${built.width}x${built.height}, ${Math.round(built.buffer.length / 1024)} KB) -> ${outPath}`,
+            ),
+          );
+        },
+      );
     },
   );
 
