@@ -28,6 +28,12 @@ import {
 import { resolveConnection, writeLocalConfig } from './config.js';
 import { TestlensClient } from './client.js';
 import { parseReportFile, type SupportedFramework } from './adapters/index.js';
+import {
+  disableAutoSync,
+  enableAutoSync,
+  getAutoSyncStatus,
+  runAutoSyncOnce,
+} from './autoSync.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -932,6 +938,205 @@ gateCmd
     if (!gate.passed) {
       process.exitCode = 2;
     }
+  });
+
+// ==================== auto, sync, watch (Zero-Prompt Auto-Sync) ====================
+const autoCmd = program
+  .command('auto')
+  .description('一键开启/关闭免提示词全自动同步（Always-On 规则 + Git Hook + Claude Hook）');
+
+autoCmd
+  .command('enable')
+  .description('一键配置 Always-On 常驻规则、Git post-commit 钩子与 Claude Code 原生 Hooks')
+  .option('--dir <directory>', '目标项目目录', process.cwd())
+  .option('--skip-git-hook', '跳过安装 Git post-commit 钩子', false)
+  .option('--skip-claude-hook', '跳过安装 Claude Code .claude/settings.json Hooks', false)
+  .option('--json', 'JSON 输出', false)
+  .action(
+    (opts: { dir: string; skipGitHook: boolean; skipClaudeHook: boolean; json: boolean }) => {
+      const res = enableAutoSync({
+        targetDir: opts.dir,
+        cliBinPath: __filename,
+        skipGitHook: opts.skipGitHook,
+        skipClaudeHook: opts.skipClaudeHook,
+      });
+      outputData({ ok: true, ...res }, opts.json, () => {
+        console.log(pc.green('✓ 已开启 VibeLens 全自动同步（无需每次手动复制提示词）：'));
+        console.log(`  1. Skill 全部安装完成（含 Cursor alwaysApply: true）: ${res.installedSkills.length} 个目标`);
+        console.log(`  2. Always-On 常驻协议已注入: ${res.alwaysOnFiles.map((p) => path.basename(p)).join(', ')}`);
+        console.log(
+          `  3. Git post-commit 钩子: ${res.gitHookPath ? pc.green(res.gitHookPath) : pc.yellow('跳过（未检测到 .git 或已禁用）')}`,
+        );
+        console.log(
+          `  4. Claude Code 原生 Hooks: ${res.claudeHookPath ? pc.green(res.claudeHookPath) : pc.yellow('已跳过')}`,
+        );
+        console.log(
+          pc.dim('\n  提示：可选在终端运行 `testlens watch` 实时监听测试报告变更并秒级上报看板。'),
+        );
+      });
+    },
+  );
+
+autoCmd
+  .command('disable')
+  .description('安全移除由 testlens 注入的自动同步块与钩子（保留你原有的规则与脚本）')
+  .option('--dir <directory>', '目标项目目录', process.cwd())
+  .option('--json', 'JSON 输出', false)
+  .action((opts: { dir: string; json: boolean }) => {
+    const res = disableAutoSync(opts.dir);
+    outputData({ ok: true, ...res }, opts.json, () => {
+      console.log(pc.green('✓ 已关闭 VibeLens 自动同步：'));
+      console.log(`  已移除常驻块: ${res.removedFromAlwaysOn.length} 个文件`);
+      console.log(`  Git post-commit 钩子移除: ${res.removedGitHook ? '是' : '无需移除'}`);
+      console.log(`  Claude Code Hooks 移除: ${res.removedClaudeHook ? '是' : '无需移除'}`);
+    });
+  });
+
+autoCmd
+  .command('status')
+  .description('检查当前项目的自动同步配置状态与可发现的测试报告')
+  .option('--dir <directory>', '目标项目目录', process.cwd())
+  .option('--json', 'JSON 输出', false)
+  .action((opts: { dir: string; json: boolean }) => {
+    const ctx = getCtx();
+    const status = getAutoSyncStatus(opts.dir, ctx.reportPaths);
+    outputData(status, opts.json, () => {
+      const mark = (ok: boolean) => (ok ? pc.green('已启用') : pc.yellow('未启用'));
+      console.log(pc.bold(`VibeLens 自动同步状态 (${status.targetDir})`));
+      console.log(`  AGENTS.md Always-On 协议:  ${mark(status.agentsMd)}`);
+      console.log(`  CLAUDE.md Always-On 协议:  ${mark(status.claudeMd)}`);
+      console.log(`  Cursor Rule alwaysApply:   ${mark(status.cursorAlwaysApply)}`);
+      console.log(`  Git post-commit 钩子:      ${mark(status.gitPostCommitHook)}`);
+      console.log(`  Claude Code 原生 Hooks:    ${mark(status.claudeSettingsHook)}`);
+      console.log(`  当前发现测试报告文件:      ${status.discoveredReports.length} 个`);
+      for (const r of status.discoveredReports) {
+        console.log(`    - [${r.framework}] ${r.relativePath}`);
+      }
+    });
+  });
+
+program
+  .command('sync')
+  .description('增量同步最新 Git 提交（故事线 + TASK-XX 自动流转）及最新测试报告')
+  .option('--version <versionName>', '目标版本号')
+  .option('--commit', '仅同步最新 Git 提交', false)
+  .option('--reports', '仅同步最新测试报告', false)
+  .option('--force', '忽略去重缓存强制重新同步', false)
+  .option('--quiet', '静默容错模式（服务离线时退出码仍为 0，适合 Hook 调用）', false)
+  .option('--json', 'JSON 输出', false)
+  .action(
+    async (opts: {
+      version?: string;
+      commit: boolean;
+      reports: boolean;
+      force: boolean;
+      quiet: boolean;
+      json: boolean;
+    }) => {
+      const ctx = getCtx();
+      if (!ctx.projectKey) {
+        if (opts.quiet) return;
+        requireProjectKey(ctx.projectKey);
+      }
+      const both = !opts.commit && !opts.reports;
+      const res = await runAutoSyncOnce({
+        client: ctx.client,
+        projectKey: ctx.projectKey,
+        versionName: opts.version || ctx.defaultVersion,
+        cwd: ctx.configDir,
+        reportPaths: ctx.reportPaths,
+        syncCommit: both || opts.commit,
+        syncReports: both || opts.reports,
+        force: opts.force,
+      });
+
+      if (opts.quiet) return;
+
+      outputData(res, opts.json, () => {
+        if (res.offline) {
+          console.log(pc.yellow('! 本地 TestLens 服务未启动，本次同步已跳过'));
+          return;
+        }
+        if (res.syncedCommit) {
+          console.log(
+            pc.green(`✓ 已同步 Git 提交 [${res.syncedCommit.sha}] ${res.syncedCommit.subject}`),
+          );
+          if (res.syncedCommit.updatedTasks.length > 0) {
+            console.log(`  自动更新关联任务: ${res.syncedCommit.updatedTasks.join(', ')}`);
+          }
+        }
+        for (const r of res.ingestedReports) {
+          console.log(
+            pc.green(
+              `✓ 已自动上报 [${r.framework}] ${r.relativePath} -> Run #${r.runId} (通过率 ${r.passRate}%, 共 ${r.total} 条)`,
+            ),
+          );
+        }
+        if (!res.syncedCommit && res.ingestedReports.length === 0) {
+          console.log(pc.dim('无新增提交或测试报告变更，看板已是最新。'));
+        }
+      });
+    },
+  );
+
+program
+  .command('watch')
+  .description('后台监听 Git 提交与测试报告文件变化，秒级自动同步到可视化看板')
+  .option('--version <versionName>', '目标版本号')
+  .option('--interval <ms>', '轮询间隔毫秒数', '2000')
+  .action(async (opts: { version?: string; interval: string }) => {
+    const ctx = getCtx();
+    const key = requireProjectKey(ctx.projectKey);
+    const intervalMs = Math.max(800, Number(opts.interval) || 2000);
+    console.log(
+      pc.cyan(
+        `◉ VibeLens Auto-Watch 已启动 (${key}@${opts.version || ctx.defaultVersion || 'auto'}) — 每 ${intervalMs}ms 监听 Git 提交与测试报告...`,
+      ),
+    );
+    console.log(pc.dim(`  工作目录: ${ctx.configDir} | 服务端: ${ctx.serverUrl}`));
+    console.log(pc.dim('  按 Ctrl+C 停止监听\n'));
+
+    let running = false;
+    const tick = async () => {
+      if (running) return;
+      running = true;
+      try {
+        const res = await runAutoSyncOnce({
+          client: ctx.client,
+          projectKey: key,
+          versionName: opts.version || ctx.defaultVersion,
+          cwd: ctx.configDir,
+          reportPaths: ctx.reportPaths,
+          syncCommit: true,
+          syncReports: true,
+        });
+        const ts = new Date().toLocaleTimeString();
+        if (res.syncedCommit) {
+          console.log(
+            pc.green(
+              `[${ts}] 同步 Git [${res.syncedCommit.sha}] ${res.syncedCommit.subject}${res.syncedCommit.updatedTasks.length ? ` (自动更新 ${res.syncedCommit.updatedTasks.join(', ')})` : ''}`,
+            ),
+          );
+        }
+        for (const r of res.ingestedReports) {
+          console.log(
+            pc.green(
+              `[${ts}] 自动上报 [${r.framework}] ${r.relativePath} -> Run #${r.runId} (通过率 ${r.passRate}%)`,
+            ),
+          );
+        }
+      } finally {
+        running = false;
+      }
+    };
+
+    await tick();
+    const timer = setInterval(tick, intervalMs);
+    process.on('SIGINT', () => {
+      clearInterval(timer);
+      console.log(pc.dim('\n已停止 VibeLens Auto-Watch。'));
+      process.exit(0);
+    });
   });
 
 // ==================== skill & prompt ====================

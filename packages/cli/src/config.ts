@@ -1,11 +1,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+export interface LocalReportPathConfig {
+  framework: 'playwright' | 'vitest' | 'junit' | 'generic';
+  path: string;
+}
+
 export interface LocalTestlensConfig {
   serverUrl: string;
   projectKey: string;
   projectName?: string;
   defaultVersion?: string;
+  reportPaths?: LocalReportPathConfig[];
 }
 
 const CONFIG_FILENAME = '.testlens.json';
@@ -52,6 +58,8 @@ export function resolveConnection(opts: { url?: string; project?: string }) {
     serverUrl,
     projectKey,
     defaultVersion: found?.config.defaultVersion,
+    reportPaths: found?.config.reportPaths ?? [],
     configPath: found?.path ?? null,
+    configDir: found ? path.dirname(found.path) : process.cwd(),
   };
 }

@@ -92,6 +92,7 @@ export interface DashboardResponse {
 export interface AgentIntegrationResponse {
   serverUrl: string;
   skillMarkdown: string;
+  alwaysOnRulesMarkdown?: string;
   cursorRuleMdc: string;
   targets: Array<{
     id: 'claude' | 'cursor' | 'codex' | 'agents';

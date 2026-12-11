@@ -27,6 +27,7 @@ import {
   INTEGRATION_PROMPTS,
   SKILL_TARGETS,
   TESTLENS_SKILL_MD,
+  renderAlwaysOnAgentRules,
   renderCursorRuleMdc,
   renderPromptTemplate,
 } from '@testlens/agent-skill';
@@ -590,6 +591,7 @@ export function registerApiRoutes(
     return {
       serverUrl,
       skillMarkdown: TESTLENS_SKILL_MD,
+      alwaysOnRulesMarkdown: renderAlwaysOnAgentRules(),
       cursorRuleMdc: renderCursorRuleMdc(),
       targets: SKILL_TARGETS,
       methodologyPolicy,

@@ -386,11 +386,37 @@ export function renderPromptTemplate(
     .replaceAll('{{methodologySection}}', vars.methodologySection || DEFAULT_METHODOLOGY_SECTION);
 }
 
+export const ALWAYS_ON_BLOCK_START = '<!-- TESTLENS:AUTO-SYNC:START -->';
+export const ALWAYS_ON_BLOCK_END = '<!-- TESTLENS:AUTO-SYNC:END -->';
+
+export function renderAlwaysOnAgentRules(): string {
+  return `${ALWAYS_ON_BLOCK_START}
+## VibeLens / TestLens AI — 全生命周期自动同步协议（Always-On）
+
+本仓库已接入本地 **VibeLens / TestLens AI 全生命周期研发与测试可视化平台**（通过 \`testlens\` CLI 通信，所有命令加 \`--json\`）。**无需等待用户手动粘贴提示词**，请按以下触发规则主动保持平台同步：
+
+1. **开始任何新需求或开发任务前**：
+   - 运行 \`testlens lifecycle status --json\` 与 \`testlens decision list --status pending --json\`。
+   - 若存在待人类拍板的决策，先向用户确认，严禁盲猜。
+2. **需求定界 / 架构设计 / 遇歧义或 PRD-代码冲突时**：
+   - 严禁脑补未在 PRD 中出现的业务规则；遇到歧义或冲突立即运行：
+     \`testlens decision create --stage <ideation|design|coding> --category <requirement|architecture|conflict> --title "<标题>" --context "<方案对比>" --recommend "<建议>" --json\`
+   - 阶段产出定稿后用 \`testlens lifecycle stage <stageId> --status waiting_human --summary "<人话摘要>" --json\` 更新看板。
+3. **拆解与推进编码任务时**：
+   - 拆解小步任务同步至看板：\`testlens task upsert --file .testlens-tasks.json --json\`；开始/完成时用 \`testlens task update <TASK-XX> --status <in_progress|in_review|done> --commit <sha> --json\`。
+   - **关键节点及时 \`git commit\`**，并在 Commit Message 中带上任务编号（如 \`feat(TASK-03): 完成合规改写接口\`），Git Hook 会自动同步故事线与任务状态。
+4. **编写或运行测试时（遵循测试方法论 + 反幻觉护栏）**：
+   - 生成测试用例必须标注 \`designMethod\`（EP/BVA/场景法/判定表/状态转换/权限安全等）与 \`requirementRef\`（PRD/规则依据），并运行 \`testlens case coverage --json\` 自检盲区。
+   - 测试执行完成后运行 \`testlens sync --json\`（自动识别最新 Playwright/Vitest/JUnit 报告并上报证据与截图）。
+   - 修复失败用例前先拉取 \`testlens fix-packet\`，**严禁弱化断言、Mock 核心逻辑或 \`.skip\` 伪造通过**。
+${ALWAYS_ON_BLOCK_END}`;
+}
+
 export function renderCursorRuleMdc(): string {
   return `---
-description: TestLens AI local testing visualization platform CLI workflow & anti-test-theater guardrails
+description: VibeLens / TestLens AI local VibeCoding full-lifecycle auto-sync protocol & anti-test-theater guardrails
 globs:
-alwaysApply: false
+alwaysApply: true
 ---
 
 ${TESTLENS_SKILL_MD.replace(/^---[\s\S]*?---\s*/, '')}`;

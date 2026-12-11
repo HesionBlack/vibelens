@@ -1,6 +1,18 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Check, Compass, Copy, Database, HardDrive, Server, Sparkles, TerminalSquare } from 'lucide-react';
+import {
+  Check,
+  Compass,
+  Copy,
+  Database,
+  GitCommitHorizontal,
+  HardDrive,
+  Radio,
+  Server,
+  Sparkles,
+  TerminalSquare,
+  Zap,
+} from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { METHODOLOGY_TEMPLATES } from '@testlens/shared';
 import { useWorkspace } from '@/context/WorkspaceContext';
@@ -36,17 +48,28 @@ export function IntegrationsPage() {
     setTimeout(() => setCopiedId(null), 1600);
   };
 
-  const cliBootstrapSnippet = `# 1. 在被测项目根目录初始化本地绑定（生成 .testlens.json）
+  const autoEnableSnippet = `# 在被测项目根目录执行一次，即可告别手动粘贴提示词！
+# 1. 初始化项目绑定（若已有 .testlens.json 可跳过）
 testlens init --project ${projectKey || 'my-app'} --name "${projectKey || 'My AI App'}" --url ${integration?.serverUrl || 'http://127.0.0.1:4310'}
 
-# 2. 一键安装本地 AI 编程工具 Skill（支持 agents / claude / codex / cursor）
-testlens skill install --target agents
+# 2. 一键开启 4 层全自动同步（Always-On 常驻规则 + Cursor alwaysApply + Git post-commit 钩子 + Claude Code Hooks）
+testlens auto enable
 
-# 3. 验证本地连通性（所有命令支持 --json 供 AI 稳定解析）
-testlens status --json
+# 3. 查看自动同步启用状态
+testlens auto status
 
-# 4. 上报 Playwright / Vitest / Pytest 测试结果
-testlens ingest --framework playwright --report ./playwright-report.json --version ${versionName || 'v1.0.0'} --json`;
+# 4. 可选：启动实时监听守护（测试一跑完秒级自动上报报告与截图）
+testlens watch --version ${versionName || 'v1.0.0'}`;
+
+  const cliBootstrapSnippet = `# 手动增量同步最新 Git 提交与测试报告（也可交由 Hook 自动触发）
+testlens sync --version ${versionName || 'v1.0.0'} --json
+
+# 查看全生命周期进度与待人类拍板决策
+testlens lifecycle status --version ${versionName || 'v1.0.0'} --json
+testlens decision list --version ${versionName || 'v1.0.0'} --status pending --json
+
+# 随时关闭并清理自动同步钩子（保留你原有的规则与脚本）
+testlens auto disable`;
 
   return (
     <div className="space-y-5">
@@ -103,29 +126,87 @@ testlens ingest --framework playwright --report ./playwright-report.json --versi
         </Card>
       </div>
 
-      {/* Step 1: CLI Quickstart */}
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between gap-2">
+      {/* Step 1: Zero-Prompt Full Auto-Sync (Recommended) */}
+      <Card className="border-primary/40 bg-primary/[0.02]">
+        <CardHeader className="flex flex-row items-start justify-between gap-2">
           <div>
-            <CardTitle className="flex items-center gap-1.5">
-              <TerminalSquare className="size-4" />
-              第一步：被测项目 CLI 快速接入
-            </CardTitle>
-            <CardDescription>
-              所有 CLI 命令在传入 <code className="font-mono">--json</code> 时严格仅向 stdout 输出合法 JSON，并遵循退出码规范（0=通过，2=门禁未通过）。
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="passed" className="text-[10px]">推荐 · 免提示词自更新</Badge>
+              <CardTitle className="flex items-center gap-1.5">
+                <Zap className="size-4 text-primary" />
+                第一步：一键开启全自动同步（告别每次手动贴提示词）
+              </CardTitle>
+            </div>
+            <CardDescription className="mt-1">
+              运行一次 <code className="font-mono font-semibold">testlens auto enable</code>，平台自动配置 4 层同步机制：此后你只管用自然语言让 AI 干活，看板自动跟随更新。
             </CardDescription>
           </div>
           <Button
             size="sm"
-            variant="outline"
-            onClick={() => handleCopy('cli-boot', cliBootstrapSnippet)}
+            onClick={() => handleCopy('auto-enable', autoEnableSnippet)}
           >
-            {copiedId === 'cli-boot' ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-            {copiedId === 'cli-boot' ? '已复制' : '复制命令'}
+            {copiedId === 'auto-enable' ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+            {copiedId === 'auto-enable' ? '已复制命令' : '复制一键开启命令'}
           </Button>
         </CardHeader>
-        <CardContent>
+        <CardContent className="space-y-4">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-lg border border-border bg-card p-3 space-y-1">
+              <div className="flex items-center gap-1.5 text-xs font-semibold">
+                <Sparkles className="size-3.5 text-sky-500" />
+                1. Always-On 常驻规则
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                自动注入 <code className="font-mono">AGENTS.md</code>、<code className="font-mono">CLAUDE.md</code> 与 Cursor <code className="font-mono">alwaysApply: true</code>，AI 天生自觉同步状态。
+              </p>
+            </div>
+            <div className="rounded-lg border border-border bg-card p-3 space-y-1">
+              <div className="flex items-center gap-1.5 text-xs font-semibold">
+                <GitCommitHorizontal className="size-3.5 text-emerald-500" />
+                2. Git post-commit 钩子
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                每次 <code className="font-mono">git commit</code> 自动写入故事线；带 <code className="font-mono">TASK-XX</code> 自动更新任务状态与 Commit SHA。
+              </p>
+            </div>
+            <div className="rounded-lg border border-border bg-card p-3 space-y-1">
+              <div className="flex items-center gap-1.5 text-xs font-semibold">
+                <TerminalSquare className="size-3.5 text-violet-500" />
+                3. Claude Code 原生 Hook
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                自动写入 <code className="font-mono">.claude/settings.json</code>，AI 每轮结束或跑完 Bash 测试命令后自动触发静默同步。
+              </p>
+            </div>
+            <div className="rounded-lg border border-border bg-card p-3 space-y-1">
+              <div className="flex items-center gap-1.5 text-xs font-semibold">
+                <Radio className="size-3.5 text-amber-500" />
+                4. testlens watch 监听
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                监听 Playwright / Vitest / JUnit 报告文件变化，测试跑完秒级自动上报，看板通过 SSE 实时刷新。
+              </p>
+            </div>
+          </div>
+
           <pre className="overflow-x-auto rounded-lg border border-border bg-zinc-950 p-3.5 font-mono text-[11px] leading-relaxed text-zinc-200">
+            {autoEnableSnippet}
+          </pre>
+
+          <div className="flex items-center justify-between gap-2 pt-1">
+            <span className="text-[11px] text-muted-foreground">
+              常用辅助命令（手动触发增量同步 / 卸载自动钩子）：
+            </span>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => handleCopy('cli-boot', cliBootstrapSnippet)}
+            >
+              {copiedId === 'cli-boot' ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+              {copiedId === 'cli-boot' ? '已复制' : '复制辅助命令'}
+            </Button>
+          </div>
+          <pre className="overflow-x-auto rounded-lg border border-border bg-muted/50 p-3 font-mono text-[11px] leading-relaxed text-foreground">
             {cliBootstrapSnippet}
           </pre>
         </CardContent>
@@ -177,20 +258,31 @@ testlens ingest --framework playwright --report ./playwright-report.json --versi
               })}
             </div>
 
-            <Tabs defaultValue="skill-md">
-              <div className="flex items-center justify-between gap-2">
+            <Tabs defaultValue="always-on">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <TabsList>
-                  <TabsTrigger value="skill-md">标准 SKILL.md（Claude / Codex / Antigravity）</TabsTrigger>
-                  <TabsTrigger value="cursor-mdc">Cursor Rule (.mdc)</TabsTrigger>
+                  <TabsTrigger value="always-on">Always-On 常驻协议（AGENTS.md / CLAUDE.md）</TabsTrigger>
+                  <TabsTrigger value="skill-md">标准 SKILL.md（全量指令）</TabsTrigger>
+                  <TabsTrigger value="cursor-mdc">Cursor Rule (alwaysApply: true)</TabsTrigger>
                 </TabsList>
                 <Button
                   size="sm"
-                  onClick={() => handleCopy('skill-raw', integration.skillMarkdown)}
+                  onClick={() =>
+                    handleCopy(
+                      'skill-raw',
+                      integration.alwaysOnRulesMarkdown || integration.skillMarkdown,
+                    )
+                  }
                 >
                   {copiedId === 'skill-raw' ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-                  {copiedId === 'skill-raw' ? '已复制 SKILL.md' : '复制完整 SKILL.md'}
+                  {copiedId === 'skill-raw' ? '已复制常驻协议' : '复制常驻协议'}
                 </Button>
               </div>
+              <TabsContent value="always-on">
+                <pre className="max-h-80 overflow-auto rounded-lg border border-border bg-zinc-950 p-3.5 font-mono text-[11px] leading-relaxed text-zinc-200 whitespace-pre-wrap">
+                  {integration.alwaysOnRulesMarkdown || ''}
+                </pre>
+              </TabsContent>
               <TabsContent value="skill-md">
                 <pre className="max-h-80 overflow-auto rounded-lg border border-border bg-zinc-950 p-3.5 font-mono text-[11px] leading-relaxed text-zinc-200 whitespace-pre-wrap">
                   {integration.skillMarkdown}

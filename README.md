@@ -62,8 +62,11 @@ pnpm --filter @testlens/cli link --global
 # 2. 在被测项目根目录初始化本地绑定
 testlens init --project my-app --name "我的 VibeCoding 项目"
 
-# 3. 一键安装全生命周期 Skill（支持 agents / claude / codex / cursor / all）
-testlens skill install --target all
+# 3. 一键开启免提示词全自动同步（Always-On 规则 + Cursor alwaysApply + Git Hook + Claude Code Hooks）
+testlens auto enable
+
+# 可选：启动后台报告监听守护（测试一跑完秒级自动上报）
+testlens watch --version v1.0.0
 
 # 4. 查看全生命周期状态与待拍板决策
 testlens lifecycle status --version v1.0.0 --json
