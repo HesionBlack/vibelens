@@ -73,10 +73,11 @@ description: Operate the local VibeLens testing visualization platform via the v
   \`\`\`bash
   vibelens lifecycle stage ideation --version v1.1 --status completed --doc docs/PRD.md --summary "已定界 4 个核心模块与非目标范围" --json
   \`\`\`
-- **同步与推进开发任务看板**：
+- **同步与推进开发任务看板（并附上步骤日志与界面截图供人类验收）**：
   \`\`\`bash
   vibelens task upsert --file .vibelens-tasks.json --version v1.1 --json
   vibelens task update TASK-01 --version v1.1 --status in_progress --json
+  vibelens task evidence TASK-01 --version v1.1 --title "1440px 与 390px 页面走查" --status passed --log "scrollWidth <= innerWidth, 0 console errors" --screenshot ./walkthrough.png --json
   vibelens task update TASK-01 --version v1.1 --status done --commit <git-sha> --json
   \`\`\`
 - **遇需求歧义、重大架构取舍或 PRD-代码冲突时，严禁盲猜，立即发起人类决策卡**：
@@ -407,7 +408,7 @@ export function renderAlwaysOnAgentRules(): string {
    - **关键节点及时 \`git commit\`**，并在 Commit Message 中带上任务编号（如 \`feat(TASK-03): 完成合规改写接口\`），Git Hook 会自动同步故事线与任务状态。
 4. **编写或运行测试时（遵循测试方法论 + 反幻觉护栏）**：
    - 生成测试用例必须标注 \`designMethod\`（EP/BVA/场景法/判定表/状态转换/权限安全等）与 \`requirementRef\`（PRD/规则依据），并运行 \`vibelens case coverage --json\` 自检盲区。
-   - 测试执行完成后运行 \`vibelens sync --json\`（自动识别最新 Playwright/Vitest/JUnit 报告并上报证据与截图）。
+   - 测试执行完成后运行 \`vibelens sync --json\`（自动识别最新 Playwright/Vitest/JUnit 报告并上报证据与截图）；任务/决策的关键界面走查或步骤验证请用 \`vibelens task evidence <TASK-XX> --title "..." --log "..." --screenshot <截图路径>\`（或 \`vibelens decision evidence <DEC-XX>\`）挂载步骤日志与截图供人类验收。
    - 修复失败用例前先拉取 \`vibelens fix-packet\`，**严禁弱化断言、Mock 核心逻辑或 \`.skip\` 伪造通过**。
 ${ALWAYS_ON_BLOCK_END}`;
 }

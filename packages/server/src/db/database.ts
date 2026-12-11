@@ -240,6 +240,23 @@ export function migrateDatabase(db: DatabaseSync): void {
       created_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS lifecycle_step_evidences (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      release_version_id INTEGER NOT NULL REFERENCES release_versions(id) ON DELETE CASCADE,
+      entity_type TEXT NOT NULL,
+      entity_key TEXT NOT NULL,
+      step_index INTEGER NOT NULL DEFAULT 1,
+      title TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'passed',
+      log_text TEXT NOT NULL DEFAULT '',
+      screenshot_path TEXT NOT NULL DEFAULT '',
+      screenshot_url TEXT NOT NULL DEFAULT '',
+      mime_type TEXT NOT NULL DEFAULT 'image/png',
+      actor TEXT NOT NULL DEFAULT 'ai-agent',
+      created_at TEXT NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_cases_project ON test_cases(project_id);
     CREATE INDEX IF NOT EXISTS idx_case_versions_case ON test_case_versions(case_id);
     CREATE INDEX IF NOT EXISTS idx_plans_version ON version_case_plans(release_version_id);
@@ -252,6 +269,7 @@ export function migrateDatabase(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_dev_tasks_ver ON dev_tasks(release_version_id);
     CREATE INDEX IF NOT EXISTS idx_decisions_ver ON project_decisions(release_version_id);
     CREATE INDEX IF NOT EXISTS idx_events_ver ON lifecycle_events(release_version_id);
+    CREATE INDEX IF NOT EXISTS idx_step_evidences_entity ON lifecycle_step_evidences(release_version_id, entity_type, entity_key);
   `);
 
   // Idempotent column migrations for existing local SQLite databases

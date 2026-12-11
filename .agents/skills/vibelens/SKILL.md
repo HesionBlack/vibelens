@@ -20,10 +20,11 @@ description: Operate the local VibeLens testing visualization platform via the v
   ```bash
   vibelens lifecycle stage ideation --version v1.1 --status completed --doc docs/PRD.md --summary "已定界 4 个核心模块与非目标范围" --json
   ```
-- **同步与推进开发任务看板**：
+- **同步与推进开发任务看板（并附上步骤日志与界面截图供人类验收）**：
   ```bash
   vibelens task upsert --file .vibelens-tasks.json --version v1.1 --json
   vibelens task update TASK-01 --version v1.1 --status in_progress --json
+  vibelens task evidence TASK-01 --version v1.1 --title "1440px 与 390px 页面走查" --status passed --log "scrollWidth <= innerWidth, 0 console errors" --screenshot ./walkthrough.png --json
   vibelens task update TASK-01 --version v1.1 --status done --commit <git-sha> --json
   ```
 - **遇需求歧义、重大架构取舍或 PRD-代码冲突时，严禁盲猜，立即发起人类决策卡**：

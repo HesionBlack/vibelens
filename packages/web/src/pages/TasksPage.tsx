@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   Bot,
+  Camera,
   Check,
   GitCommitHorizontal,
   KanbanSquare,
@@ -63,6 +64,7 @@ import {
   PriorityBadge,
   TaskStatusBadge,
 } from '@/components/biz/StatusBadge';
+import { StepEvidencePanel } from '@/components/biz/StepEvidencePanel';
 
 const KANBAN_COLUMNS: Array<{ status: TaskStatus; title: string; dotClass: string }> = [
   { status: 'todo', title: '待办 Todo', dotClass: 'bg-slate-400' },
@@ -82,6 +84,7 @@ export function TasksPage() {
   const [featureFilter, setFeatureFilter] = useState<string>('all');
 
   const [selectedTask, setSelectedTask] = useState<DevTaskDTO | null>(null);
+  const [selectedDecision, setSelectedDecision] = useState<ProjectDecisionDTO | null>(null);
   const [createTaskOpen, setCreateTaskOpen] = useState(false);
   const [createDecisionOpen, setCreateDecisionOpen] = useState(false);
 
@@ -126,6 +129,24 @@ export function TasksPage() {
     queryKey: ['decisions', projectKey, versionName],
     queryFn: () => api.listDecisions(projectKey, { versionName: versionName || undefined }),
     enabled: Boolean(projectKey && versionName),
+  });
+
+  const { data: taskDetail, isLoading: loadingTaskDetail } = useQuery({
+    queryKey: ['task-detail', projectKey, selectedTask?.taskKey, versionName],
+    queryFn: () =>
+      api.getTaskDetail(projectKey, selectedTask!.taskKey, versionName || undefined),
+    enabled: Boolean(projectKey && versionName && selectedTask?.taskKey),
+  });
+
+  const { data: decisionDetail, isLoading: loadingDecisionDetail } = useQuery({
+    queryKey: ['decision-detail', projectKey, selectedDecision?.decisionKey, versionName],
+    queryFn: () =>
+      api.getDecisionDetail(
+        projectKey,
+        selectedDecision!.decisionKey,
+        versionName || undefined,
+      ),
+    enabled: Boolean(projectKey && versionName && selectedDecision?.decisionKey),
   });
 
   const createTaskMutation = useMutation({
@@ -221,8 +242,11 @@ export function TasksPage() {
         resolution: payload.resolution,
         decidedBy: 'human',
       }),
-    onSuccess: () => {
+    onSuccess: (updated) => {
       qc.invalidateQueries();
+      if (selectedDecision && selectedDecision.decisionKey === updated.decisionKey) {
+        setSelectedDecision(updated);
+      }
     },
   });
 
@@ -534,9 +558,20 @@ export function TasksPage() {
                       </div>
                       <CardTitle className="text-sm">{dec.title}</CardTitle>
                     </div>
-                    <span className="text-[11px] text-muted-foreground tabular-nums">
-                      发起方：{dec.createdBy} · {formatDateTime(dec.createdAt)}
-                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-[11px] text-muted-foreground tabular-nums">
+                        发起方：{dec.createdBy} · {formatDateTime(dec.createdAt)}
+                      </span>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 text-[11px]"
+                        onClick={() => setSelectedDecision(dec)}
+                      >
+                        <Camera className="size-3.5" />
+                        详情与步骤截图
+                      </Button>
+                    </div>
                   </div>
                 </CardHeader>
                 <CardContent className="space-y-3 text-xs">
@@ -785,9 +820,9 @@ export function TasksPage() {
         </DialogContent>
       </Dialog>
 
-      {/* Task Detail Sheet */}
+      {/* Task Detail Sheet with Step Logs & UI Screenshots */}
       <Sheet open={selectedTask !== null} onOpenChange={(o) => !o && setSelectedTask(null)}>
-        <SheetContent className="max-w-xl overflow-y-auto">
+        <SheetContent className="max-w-3xl overflow-y-auto">
           {selectedTask && (
             <>
               <SheetHeader>
@@ -797,6 +832,12 @@ export function TasksPage() {
                   </Badge>
                   <PriorityBadge priority={selectedTask.priority} />
                   <TaskStatusBadge status={selectedTask.status} />
+                  {selectedTask.commitSha && (
+                    <Badge variant="muted" className="font-mono text-[10px] gap-1">
+                      <GitCommitHorizontal className="size-3" />
+                      {selectedTask.commitSha.slice(0, 7)}
+                    </Badge>
+                  )}
                 </div>
                 <SheetTitle className="mt-1">{selectedTask.title}</SheetTitle>
                 <SheetDescription>
@@ -843,19 +884,30 @@ export function TasksPage() {
                   </div>
                 )}
 
-                {selectedTask.commitSha && (
-                  <div className="flex items-center gap-2 rounded-lg border border-border px-3 py-2 font-mono">
-                    <GitCommitHorizontal className="size-4 text-primary" />
-                    <span>关联 Commit：{selectedTask.commitSha}</span>
-                  </div>
-                )}
-
                 {selectedTask.blockerReason && (
                   <div className="rounded-lg border border-rose-500/30 bg-rose-500/[0.06] p-3 text-rose-700 dark:text-rose-300">
                     <div className="font-semibold">阻塞说明</div>
                     <p className="mt-1">{selectedTask.blockerReason}</p>
                   </div>
                 )}
+
+                {loadingTaskDetail ? (
+                  <div className="py-6 text-center text-muted-foreground">
+                    正在加载测试步骤日志与界面截图...
+                  </div>
+                ) : taskDetail ? (
+                  <StepEvidencePanel
+                    key={`task-${selectedTask.taskKey}`}
+                    projectKey={projectKey}
+                    versionName={versionName}
+                    entityType="task"
+                    entityKey={selectedTask.taskKey}
+                    preferAllVersionShots={selectedTask.stageId === 'verification'}
+                    stepEvidences={taskDetail.stepEvidences}
+                    linkedCases={taskDetail.linkedCases}
+                    versionScreenshotCases={taskDetail.versionScreenshotCases}
+                  />
+                ) : null}
 
                 <div className="pt-3 border-t border-border flex justify-end">
                   <Button
@@ -868,6 +920,128 @@ export function TasksPage() {
                     删除此任务
                   </Button>
                 </div>
+              </div>
+            </>
+          )}
+        </SheetContent>
+      </Sheet>
+
+      {/* Decision Detail Sheet with Step Logs & UI Screenshots */}
+      <Sheet
+        open={selectedDecision !== null}
+        onOpenChange={(o) => !o && setSelectedDecision(null)}
+      >
+        <SheetContent className="max-w-3xl overflow-y-auto">
+          {selectedDecision && (
+            <>
+              <SheetHeader>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="outline" className="font-mono font-semibold">
+                    {selectedDecision.decisionKey}
+                  </Badge>
+                  <DecisionCategoryBadge category={selectedDecision.category} />
+                  <DecisionStatusBadge status={selectedDecision.status} />
+                  {selectedDecision.featureName && (
+                    <Badge variant="muted">{selectedDecision.featureName}</Badge>
+                  )}
+                </div>
+                <SheetTitle className="mt-1">{selectedDecision.title}</SheetTitle>
+                <SheetDescription>
+                  发起方：{selectedDecision.createdBy} · {formatDateTime(selectedDecision.createdAt)}
+                </SheetDescription>
+              </SheetHeader>
+              <div className="px-5 py-4 space-y-4 text-xs">
+                {selectedDecision.context && (
+                  <div className="rounded-lg border border-border bg-muted/30 p-3 space-y-1">
+                    <div className="font-semibold">背景与备选方案</div>
+                    <p className="whitespace-pre-wrap leading-relaxed text-foreground/90">
+                      {selectedDecision.context}
+                    </p>
+                  </div>
+                )}
+
+                {selectedDecision.recommendation && (
+                  <div className="rounded-lg border border-sky-500/30 bg-sky-500/[0.06] p-3">
+                    <span className="font-semibold text-sky-700 dark:text-sky-300">
+                      AI 推荐方案：
+                    </span>
+                    {selectedDecision.recommendation}
+                  </div>
+                )}
+
+                {selectedDecision.status === 'pending' ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Input
+                      className="flex-1 min-w-[200px] h-8 text-xs"
+                      placeholder="输入拍板结论或补充要求（留空则采用 AI 推荐方案）..."
+                      value={resolutions[selectedDecision.decisionKey] ?? ''}
+                      onChange={(e) =>
+                        setResolutions((prev) => ({
+                          ...prev,
+                          [selectedDecision.decisionKey]: e.target.value,
+                        }))
+                      }
+                    />
+                    <Button
+                      size="sm"
+                      onClick={() =>
+                        resolveDecisionMutation.mutate({
+                          decisionKey: selectedDecision.decisionKey,
+                          status: 'approved',
+                          resolution:
+                            (resolutions[selectedDecision.decisionKey] ?? '').trim() ||
+                            selectedDecision.recommendation ||
+                            '批准该方案',
+                        })
+                      }
+                      disabled={resolveDecisionMutation.isPending}
+                    >
+                      <Check className="size-3.5" />
+                      批准拍板
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() =>
+                        resolveDecisionMutation.mutate({
+                          decisionKey: selectedDecision.decisionKey,
+                          status: 'rejected',
+                          resolution:
+                            (resolutions[selectedDecision.decisionKey] ?? '').trim() ||
+                            '驳回该方案，请另给备选',
+                        })
+                      }
+                      disabled={resolveDecisionMutation.isPending}
+                    >
+                      <X className="size-3.5" />
+                      驳回
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/[0.05] p-3">
+                    <span className="font-semibold">
+                      最终拍板结论（{selectedDecision.decidedBy}）：
+                    </span>
+                    {selectedDecision.resolution || '已确认'}
+                  </div>
+                )}
+
+                {loadingDecisionDetail ? (
+                  <div className="py-6 text-center text-muted-foreground">
+                    正在加载决策验证步骤与界面截图...
+                  </div>
+                ) : decisionDetail ? (
+                  <StepEvidencePanel
+                    key={`decision-${selectedDecision.decisionKey}`}
+                    projectKey={projectKey}
+                    versionName={versionName}
+                    entityType="decision"
+                    entityKey={selectedDecision.decisionKey}
+                    stepEvidences={decisionDetail.stepEvidences}
+                    linkedCases={decisionDetail.linkedCases}
+                    versionScreenshotCases={decisionDetail.versionScreenshotCases}
+                  />
+                ) : null}
               </div>
             </>
           )}

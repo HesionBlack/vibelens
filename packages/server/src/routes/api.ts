@@ -5,6 +5,7 @@ import {
   CreateDecisionInputSchema,
   CreateLifecycleEventInputSchema,
   CreateProjectInputSchema,
+  CreateStepEvidenceInputSchema,
   CreateVersionInputSchema,
   formatMethodologyPromptSection,
   IngestRunInputSchema,
@@ -519,6 +520,18 @@ export function registerApiRoutes(
     return { ok: true };
   });
 
+  app.get('/api/v1/projects/:projectKey/tasks/:taskKey/detail', async (req) => {
+    const { projectKey, taskKey } = req.params as { projectKey: string; taskKey: string };
+    const q = req.query as { versionName?: string };
+    return lifecycle.getTaskDetail(projectKey, taskKey, q.versionName);
+  });
+
+  app.post('/api/v1/projects/:projectKey/tasks/:taskKey/evidences', async (req, reply) => {
+    const { projectKey, taskKey } = req.params as { projectKey: string; taskKey: string };
+    const input = CreateStepEvidenceInputSchema.parse(req.body);
+    return reply.code(201).send(lifecycle.addStepEvidence(projectKey, 'task', taskKey, input));
+  });
+
   app.get('/api/v1/projects/:projectKey/decisions', async (req) => {
     const { projectKey } = req.params as { projectKey: string };
     const q = req.query as { versionName?: string; status?: string };
@@ -529,6 +542,32 @@ export function registerApiRoutes(
     const { projectKey } = req.params as { projectKey: string };
     const input = CreateDecisionInputSchema.parse(req.body);
     return reply.code(201).send(lifecycle.createDecision(projectKey, input));
+  });
+
+  app.get('/api/v1/projects/:projectKey/decisions/:decisionKey/detail', async (req) => {
+    const { projectKey, decisionKey } = req.params as {
+      projectKey: string;
+      decisionKey: string;
+    };
+    const q = req.query as { versionName?: string };
+    return lifecycle.getDecisionDetail(projectKey, decisionKey, q.versionName);
+  });
+
+  app.post('/api/v1/projects/:projectKey/decisions/:decisionKey/evidences', async (req, reply) => {
+    const { projectKey, decisionKey } = req.params as {
+      projectKey: string;
+      decisionKey: string;
+    };
+    const input = CreateStepEvidenceInputSchema.parse(req.body);
+    return reply
+      .code(201)
+      .send(lifecycle.addStepEvidence(projectKey, 'decision', decisionKey, input));
+  });
+
+  app.delete('/api/v1/evidences/:evidenceId', async (req) => {
+    const { evidenceId } = req.params as { evidenceId: string };
+    lifecycle.deleteStepEvidence(Number(evidenceId));
+    return { ok: true };
   });
 
   app.patch('/api/v1/projects/:projectKey/decisions/:decisionKey', async (req) => {

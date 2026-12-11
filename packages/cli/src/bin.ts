@@ -826,6 +826,71 @@ taskCmd
     },
   );
 
+taskCmd
+  .command('evidence <taskKey>')
+  .description('为任务追加一条验证步骤日志与/或界面截图证据')
+  .requiredOption('--title <title>', '步骤标题（例如：1440px 桌面端 /team/dashboard 走查）')
+  .option('--version <versionName>', '目标版本号')
+  .option('--step <number>', '步骤序号（留空自动递增）')
+  .option('--status <status>', 'passed | failed | info | warning', 'passed')
+  .option('--log <text>', '步骤验证日志/断言输出', '')
+  .option('--screenshot <filePath>', '本地界面截图文件路径（PNG/JPG/WebP）')
+  .option('--by <actor>', '记录人/AI', 'ai-agent')
+  .option('--json', 'JSON 输出', false)
+  .action(
+    async (
+      taskKey: string,
+      opts: {
+        title: string;
+        version?: string;
+        step?: string;
+        status: string;
+        log: string;
+        screenshot?: string;
+        by: string;
+        json: boolean;
+      },
+    ) => {
+      const ctx = getCtx();
+      const key = requireProjectKey(ctx.projectKey);
+      let screenshotBase64: string | undefined;
+      let fileName: string | undefined;
+      let mimeType = 'image/png';
+      if (opts.screenshot) {
+        const abs = path.resolve(opts.screenshot);
+        if (!fs.existsSync(abs)) {
+          throw new Error(`截图文件不存在: ${abs}`);
+        }
+        screenshotBase64 = fs.readFileSync(abs).toString('base64');
+        fileName = path.basename(abs);
+        const ext = path.extname(abs).toLowerCase();
+        if (ext === '.jpg' || ext === '.jpeg') mimeType = 'image/jpeg';
+        else if (ext === '.webp') mimeType = 'image/webp';
+        else if (ext === '.svg') mimeType = 'image/svg+xml';
+      }
+      const res = await ctx.client.post(
+        `/api/v1/projects/${key}/tasks/${encodeURIComponent(taskKey)}/evidences`,
+        {
+          versionName: opts.version || ctx.defaultVersion,
+          ...(opts.step ? { stepIndex: Number(opts.step) } : {}),
+          title: opts.title,
+          status: opts.status,
+          logText: opts.log,
+          fileName,
+          mimeType,
+          screenshotBase64,
+          actor: opts.by,
+        },
+      );
+      outputData(res, opts.json, () => {
+        console.log(
+          pc.green(`✓ 已为 ${taskKey} 追加步骤证据：${opts.title}`),
+          fileName ? `(含截图 ${fileName})` : '',
+        );
+      });
+    },
+  );
+
 const decisionCmd = program.command('decision').description('需求歧义、架构取舍与人类拍板队列');
 
 decisionCmd
@@ -916,6 +981,71 @@ decisionCmd
       );
       outputData(res, opts.json, () => {
         console.log(pc.green(`✓ 决策 ${decisionKey} 已更新为 ${opts.status}`));
+      });
+    },
+  );
+
+decisionCmd
+  .command('evidence <decisionKey>')
+  .description('为决策卡追加步骤验证日志、原型对比截图或界面走查截图')
+  .requiredOption('--title <title>', '证据标题（例如：方案 A 与方案 B 界面对比）')
+  .option('--version <versionName>', '目标版本号')
+  .option('--step <number>', '序号（留空自动递增）')
+  .option('--status <status>', 'passed | failed | info | warning', 'info')
+  .option('--log <text>', '详细说明/对比日志', '')
+  .option('--screenshot <filePath>', '本地截图文件路径（PNG/JPG/WebP）')
+  .option('--by <actor>', '记录人/AI', 'ai-agent')
+  .option('--json', 'JSON 输出', false)
+  .action(
+    async (
+      decisionKey: string,
+      opts: {
+        title: string;
+        version?: string;
+        step?: string;
+        status: string;
+        log: string;
+        screenshot?: string;
+        by: string;
+        json: boolean;
+      },
+    ) => {
+      const ctx = getCtx();
+      const key = requireProjectKey(ctx.projectKey);
+      let screenshotBase64: string | undefined;
+      let fileName: string | undefined;
+      let mimeType = 'image/png';
+      if (opts.screenshot) {
+        const abs = path.resolve(opts.screenshot);
+        if (!fs.existsSync(abs)) {
+          throw new Error(`截图文件不存在: ${abs}`);
+        }
+        screenshotBase64 = fs.readFileSync(abs).toString('base64');
+        fileName = path.basename(abs);
+        const ext = path.extname(abs).toLowerCase();
+        if (ext === '.jpg' || ext === '.jpeg') mimeType = 'image/jpeg';
+        else if (ext === '.webp') mimeType = 'image/webp';
+        else if (ext === '.svg') mimeType = 'image/svg+xml';
+      }
+      const res = await ctx.client.post(
+        `/api/v1/projects/${key}/decisions/${encodeURIComponent(decisionKey)}/evidences`,
+        {
+          versionName: opts.version || ctx.defaultVersion,
+          ...(opts.step ? { stepIndex: Number(opts.step) } : {}),
+          title: opts.title,
+          status: opts.status,
+          logText: opts.log,
+          fileName,
+          mimeType,
+          screenshotBase64,
+          actor: opts.by,
+        },
+      );
+      outputData(res, opts.json, () => {
+        console.log(
+          pc.green(`✓ 已为决策 ${decisionKey} 追加证据：${opts.title}`),
+          fileName ? `(含截图 ${fileName})` : '',
+        );
       });
     },
   );

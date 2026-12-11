@@ -4,7 +4,9 @@ import type {
   CreateDecisionInput,
   CreateLifecycleEventInput,
   CreateProjectInput,
+  CreateStepEvidenceInput,
   CreateVersionInput,
+  DecisionDetailDTO,
   DevTaskDTO,
   DiffEntryDTO,
   FailureClusterDTO,
@@ -16,6 +18,7 @@ import type {
   LifecycleOverviewDTO,
   LifecycleStageId,
   LifecycleStageStateDTO,
+  LifecycleStepEvidenceDTO,
   MethodologyCoverageReportDTO,
   MethodologyPolicy,
   ProjectDecisionDTO,
@@ -27,6 +30,7 @@ import type {
   ResolveDecisionInput,
   ReviewCaseInput,
   ScopeRole,
+  TaskDetailDTO,
   TestCaseDTO,
   TestCaseVersionDTO,
   TestResultDTO,
@@ -372,6 +376,19 @@ export const api = {
       `/api/v1/projects/${projectKey}/tasks/${encodeURIComponent(taskKey)}${versionName ? `?versionName=${encodeURIComponent(versionName)}` : ''}`,
       { method: 'DELETE' },
     ),
+  getTaskDetail: (projectKey: string, taskKey: string, versionName?: string) =>
+    request<TaskDetailDTO>(
+      `/api/v1/projects/${projectKey}/tasks/${encodeURIComponent(taskKey)}/detail${versionName ? `?versionName=${encodeURIComponent(versionName)}` : ''}`,
+    ),
+  addTaskEvidence: (
+    projectKey: string,
+    taskKey: string,
+    input: CreateStepEvidenceInput,
+  ) =>
+    request<LifecycleStepEvidenceDTO>(
+      `/api/v1/projects/${projectKey}/tasks/${encodeURIComponent(taskKey)}/evidences`,
+      { method: 'POST', body: JSON.stringify(input) },
+    ),
   listDecisions: (projectKey: string, params: { versionName?: string; status?: string } = {}) => {
     const sp = new URLSearchParams();
     if (params.versionName) sp.set('versionName', params.versionName);
@@ -385,6 +402,21 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(input),
     }),
+  getDecisionDetail: (projectKey: string, decisionKey: string, versionName?: string) =>
+    request<DecisionDetailDTO>(
+      `/api/v1/projects/${projectKey}/decisions/${encodeURIComponent(decisionKey)}/detail${versionName ? `?versionName=${encodeURIComponent(versionName)}` : ''}`,
+    ),
+  addDecisionEvidence: (
+    projectKey: string,
+    decisionKey: string,
+    input: CreateStepEvidenceInput,
+  ) =>
+    request<LifecycleStepEvidenceDTO>(
+      `/api/v1/projects/${projectKey}/decisions/${encodeURIComponent(decisionKey)}/evidences`,
+      { method: 'POST', body: JSON.stringify(input) },
+    ),
+  deleteStepEvidence: (evidenceId: number) =>
+    request<{ ok: boolean }>(`/api/v1/evidences/${evidenceId}`, { method: 'DELETE' }),
   resolveDecision: (
     projectKey: string,
     decisionKey: string,

@@ -165,9 +165,16 @@ export class PlatformService {
       )
       .all(project.id) as Array<{ file_path?: string }>;
 
+    const stepShotRows = this.db
+      .prepare(
+        `SELECT screenshot_path AS file_path FROM lifecycle_step_evidences
+         WHERE project_id = ? AND screenshot_path != ''`,
+      )
+      .all(project.id) as Array<{ file_path?: string }>;
+
     this.db.prepare('DELETE FROM projects WHERE id = ?').run(project.id);
 
-    for (const row of artifactRows) {
+    for (const row of [...artifactRows, ...stepShotRows]) {
       if (row.file_path) {
         try {
           if (fs.existsSync(row.file_path)) {

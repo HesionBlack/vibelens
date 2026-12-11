@@ -1,11 +1,17 @@
+import fs from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 import {
   LIFECYCLE_STAGES_CATALOG,
+  type AssertionDiff,
+  type ConsoleLogEntry,
   type CreateDecisionInput,
   type CreateLifecycleEventInput,
+  type CreateStepEvidenceInput,
   type DecisionCategory,
+  type DecisionDetailDTO,
   type DecisionStatus,
   type DevTaskDTO,
+  type EvidenceArtifactDTO,
   type HumanActionItemDTO,
   type LifecycleEventDTO,
   type LifecycleEventType,
@@ -13,11 +19,18 @@ import {
   type LifecycleStageId,
   type LifecycleStageStateDTO,
   type LifecycleStageStatus,
+  type LifecycleStepEvidenceDTO,
+  type LinkedCaseEvidenceDTO,
   type ModuleDeliverySummaryDTO,
+  type NetworkErrorEntry,
   type Priority,
   type ProjectDecisionDTO,
   type ReleaseReportDTO,
+  type ResultStatus,
   type StageChecklistItem,
+  type StepEvidenceEntityType,
+  type StepEvidenceStatus,
+  type TaskDetailDTO,
   type TaskOwnerType,
   type TaskStatus,
   type UpdateDevTaskInput,
@@ -26,6 +39,7 @@ import {
   type VersionStatus,
 } from '@vibelens/shared';
 import type { PlatformService } from './platformService.js';
+import type { ArtifactStorage } from '../storage/artifacts.js';
 import type { SseBus } from '../events/sseBus.js';
 
 type Row = Record<string, unknown>;
@@ -49,6 +63,7 @@ export class LifecycleService {
   constructor(
     private readonly db: DatabaseSync,
     private readonly platform: PlatformService,
+    private readonly storage: ArtifactStorage,
     private readonly sse: SseBus,
   ) {}
 
@@ -1174,6 +1189,284 @@ export class LifecycleService {
       resolvedDecisions,
       completedTasks,
       markdown: mdLines.join('\n'),
+    };
+  }
+
+  // ==================== STEP EVIDENCES & RICH TASK / DECISION DETAIL ====================
+
+  listStepEvidences(
+    projectKey: string,
+    entityType: StepEvidenceEntityType,
+    entityKey: string,
+    versionName?: string,
+  ): LifecycleStepEvidenceDTO[] {
+    const ver = this.resolveVersion(projectKey, versionName);
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM lifecycle_step_evidences
+         WHERE release_version_id = ? AND entity_type = ? AND entity_key = ?
+         ORDER BY step_index ASC, id ASC`,
+      )
+      .all(ver.versionId, entityType, entityKey) as Row[];
+
+    return rows.map((r) => ({
+      id: Number(r.id),
+      projectId: Number(r.project_id),
+      releaseVersionId: Number(r.release_version_id),
+      versionName: ver.versionName,
+      entityType: String(r.entity_type) as StepEvidenceEntityType,
+      entityKey: String(r.entity_key),
+      stepIndex: Number(r.step_index ?? 1),
+      title: String(r.title),
+      status: String(r.status) as StepEvidenceStatus,
+      logText: String(r.log_text ?? ''),
+      screenshotPath: String(r.screenshot_path ?? ''),
+      screenshotUrl: String(r.screenshot_url ?? ''),
+      mimeType: String(r.mime_type ?? 'image/png'),
+      actor: String(r.actor ?? 'ai-agent'),
+      createdAt: String(r.created_at),
+    }));
+  }
+
+  addStepEvidence(
+    projectKey: string,
+    entityType: StepEvidenceEntityType,
+    entityKey: string,
+    input: CreateStepEvidenceInput,
+  ): LifecycleStepEvidenceDTO {
+    const ver = this.resolveVersion(projectKey, input.versionName);
+    let stepIndex = input.stepIndex;
+    if (!stepIndex) {
+      const maxRow = this.db
+        .prepare(
+          `SELECT COALESCE(MAX(step_index), 0) AS max_idx
+           FROM lifecycle_step_evidences
+           WHERE release_version_id = ? AND entity_type = ? AND entity_key = ?`,
+        )
+        .get(ver.versionId, entityType, entityKey) as Row;
+      stepIndex = Number(maxRow.max_idx ?? 0) + 1;
+    }
+
+    let screenshotPath = '';
+    let screenshotUrl = '';
+    if (input.screenshotBase64 && input.screenshotBase64.trim()) {
+      const saved = this.storage.saveScopedBase64({
+        projectKey,
+        scope: `${entityType}-${entityKey}`,
+        fileName: input.fileName || `step-${stepIndex}.png`,
+        contentBase64: input.screenshotBase64,
+      });
+      screenshotPath = saved.filePath;
+      screenshotUrl = saved.url;
+    }
+
+    const ts = nowIso();
+    const ins = this.db
+      .prepare(
+        `INSERT INTO lifecycle_step_evidences (
+          project_id, release_version_id, entity_type, entity_key, step_index,
+          title, status, log_text, screenshot_path, screenshot_url, mime_type, actor, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        ver.projectId,
+        ver.versionId,
+        entityType,
+        entityKey,
+        stepIndex,
+        input.title,
+        input.status ?? 'passed',
+        input.logText ?? '',
+        screenshotPath,
+        screenshotUrl,
+        input.mimeType ?? 'image/png',
+        input.actor ?? 'ai-agent',
+        ts,
+      );
+
+    this.sse.publish({ type: 'project:changed', projectKey, versionName: ver.versionName });
+    return {
+      id: Number(ins.lastInsertRowid),
+      projectId: ver.projectId,
+      releaseVersionId: ver.versionId,
+      versionName: ver.versionName,
+      entityType,
+      entityKey,
+      stepIndex,
+      title: input.title,
+      status: (input.status ?? 'passed') as StepEvidenceStatus,
+      logText: input.logText ?? '',
+      screenshotPath,
+      screenshotUrl,
+      mimeType: input.mimeType ?? 'image/png',
+      actor: input.actor ?? 'ai-agent',
+      createdAt: ts,
+    };
+  }
+
+  deleteStepEvidence(evidenceId: number): void {
+    const row = this.db
+      .prepare('SELECT screenshot_path FROM lifecycle_step_evidences WHERE id = ?')
+      .get(evidenceId) as Row | undefined;
+    if (!row) {
+      throw Object.assign(new Error(`Evidence not found: ${evidenceId}`), { statusCode: 404 });
+    }
+    this.db.prepare('DELETE FROM lifecycle_step_evidences WHERE id = ?').run(evidenceId);
+    const filePath = String(row.screenshot_path ?? '');
+    if (filePath) {
+      try {
+        if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+      } catch {
+        // Ignore best-effort delete error
+      }
+    }
+    this.sse.publish({ type: 'project:changed' });
+  }
+
+  private buildLinkedCasesEvidence(
+    projectKey: string,
+    versionId: number,
+    versionName: string,
+    featureKey?: string | null,
+  ): LinkedCaseEvidenceDTO[] {
+    const cases = this.platform.listCases(projectKey, {
+      versionName,
+      featureKey: featureKey || undefined,
+    });
+    if (cases.length === 0) return [];
+
+    // Latest effective test_results row per case_id in this release_version
+    const latestResultRows = this.db
+      .prepare(
+        `WITH ranked AS (
+           SELECT tr.*, r.round_no,
+                  ROW_NUMBER() OVER (PARTITION BY tr.case_id ORDER BY r.started_at DESC, tr.id DESC) AS rn
+           FROM test_results tr
+           JOIN test_runs r ON r.id = tr.run_id
+           WHERE r.release_version_id = ?
+         )
+         SELECT * FROM ranked WHERE rn = 1`,
+      )
+      .all(versionId) as Row[];
+
+    const resultByCaseId = new Map<number, Row>();
+    const resultIds: number[] = [];
+    for (const r of latestResultRows) {
+      resultByCaseId.set(Number(r.case_id), r);
+      resultIds.push(Number(r.id));
+    }
+
+    const artifactsByResultId = new Map<number, EvidenceArtifactDTO[]>();
+    if (resultIds.length > 0) {
+      const placeholders = resultIds.map(() => '?').join(',');
+      const artRows = this.db
+        .prepare(
+          `SELECT * FROM evidence_artifacts WHERE result_id IN (${placeholders}) ORDER BY step_index ASC, id ASC`,
+        )
+        .all(...resultIds) as Row[];
+      for (const a of artRows) {
+        const rid = Number(a.result_id);
+        const list = artifactsByResultId.get(rid) ?? [];
+        list.push({
+          id: Number(a.id),
+          resultId: rid,
+          kind: String(a.kind) as EvidenceArtifactDTO['kind'],
+          label: String(a.label ?? ''),
+          stepIndex: a.step_index == null ? null : Number(a.step_index),
+          filePath: String(a.file_path ?? ''),
+          url: String(a.url ?? ''),
+          mimeType: String(a.mime_type ?? 'image/png'),
+          sizeBytes: Number(a.size_bytes ?? 0),
+          meta: safeJsonParse<Record<string, unknown>>(a.meta_json, {}),
+        });
+        artifactsByResultId.set(rid, list);
+      }
+    }
+
+    return cases
+      .filter((c) => c.scopeRole !== 'deprecated')
+      .map((c) => {
+        const res = resultByCaseId.get(c.id);
+        const resId = res ? Number(res.id) : null;
+        return {
+          caseKey: c.caseKey,
+          caseVersionNo: c.planCaseVersionNo ?? c.currentVersionNo,
+          title: c.latestVersion.title,
+          featureKey: c.featureKey,
+          featureName: c.featureName,
+          caseType: c.caseType,
+          priority: c.priority,
+          designMethod: c.designMethod,
+          requirementRef: c.requirementRef,
+          automationRef: c.automationRef,
+          preconditions: c.latestVersion.preconditions,
+          steps: c.latestVersion.steps,
+          expectedResult: c.latestVersion.expectedResult,
+          effectiveStatus: (res ? String(res.status) : 'untested') as ResultStatus | 'untested',
+          durationMs: res ? Number(res.duration_ms ?? 0) : null,
+          runId: res ? Number(res.run_id) : null,
+          roundNo: res ? Number(res.round_no ?? 1) : null,
+          resultId: resId,
+          errorMessage: res ? String(res.error_message ?? '') : '',
+          stackTrace: res ? String(res.stack_trace ?? '') : '',
+          assertionDiff: res ? safeJsonParse<AssertionDiff | null>(res.assertion_diff_json, null) : null,
+          consoleLogs: res ? safeJsonParse<ConsoleLogEntry[]>(res.console_logs_json, []) : [],
+          networkErrors: res ? safeJsonParse<NetworkErrorEntry[]>(res.network_errors_json, []) : [],
+          artifacts: resId ? (artifactsByResultId.get(resId) ?? []) : [],
+        };
+      });
+  }
+
+  getTaskDetail(projectKey: string, taskKey: string, versionName?: string): TaskDetailDTO {
+    const ver = this.resolveVersion(projectKey, versionName);
+    const task = this.listTasks(projectKey, { versionName: ver.versionName }).find(
+      (t) => t.taskKey === taskKey,
+    );
+    if (!task) {
+      throw Object.assign(new Error(`Task not found: ${taskKey}`), { statusCode: 404 });
+    }
+    const stepEvidences = this.listStepEvidences(projectKey, 'task', taskKey, ver.versionName);
+    const allVersionCases = this.buildLinkedCasesEvidence(projectKey, ver.versionId, ver.versionName, null);
+    const linkedCases = task.featureKey
+      ? allVersionCases.filter((c) => c.featureKey === task.featureKey)
+      : allVersionCases;
+    const versionScreenshotCases = allVersionCases.filter((c) => c.artifacts.length > 0);
+    return {
+      task,
+      stepEvidences,
+      linkedCases,
+      versionScreenshotCases,
+    };
+  }
+
+  getDecisionDetail(
+    projectKey: string,
+    decisionKey: string,
+    versionName?: string,
+  ): DecisionDetailDTO {
+    const ver = this.resolveVersion(projectKey, versionName);
+    const decision = this.listDecisions(projectKey, { versionName: ver.versionName }).find(
+      (d) => d.decisionKey === decisionKey,
+    );
+    if (!decision) {
+      throw Object.assign(new Error(`Decision not found: ${decisionKey}`), { statusCode: 404 });
+    }
+    const stepEvidences = this.listStepEvidences(
+      projectKey,
+      'decision',
+      decisionKey,
+      ver.versionName,
+    );
+    const allVersionCases = this.buildLinkedCasesEvidence(projectKey, ver.versionId, ver.versionName, null);
+    const linkedCases = decision.featureKey
+      ? allVersionCases.filter((c) => c.featureKey === decision.featureKey)
+      : allVersionCases;
+    const versionScreenshotCases = allVersionCases.filter((c) => c.artifacts.length > 0);
+    return {
+      decision,
+      stepEvidences,
+      linkedCases,
+      versionScreenshotCases,
     };
   }
 }

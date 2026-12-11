@@ -1233,3 +1233,85 @@ export interface ReleaseReportDTO {
   completedTasks: DevTaskDTO[];
   markdown: string;
 }
+
+// ============================================================================
+// Task & Decision Step Evidence (Step Logs + UI Screenshots)
+// ============================================================================
+
+export const StepEvidenceEntityTypeSchema = z.enum(['task', 'decision']);
+export type StepEvidenceEntityType = z.infer<typeof StepEvidenceEntityTypeSchema>;
+
+export const StepEvidenceStatusSchema = z.enum(['passed', 'failed', 'info', 'warning']);
+export type StepEvidenceStatus = z.infer<typeof StepEvidenceStatusSchema>;
+
+export const CreateStepEvidenceInputSchema = z.object({
+  versionName: z.string().min(1).optional(),
+  stepIndex: z.number().int().min(1).optional(),
+  title: z.string().min(1).max(240),
+  status: StepEvidenceStatusSchema.optional().default('passed'),
+  logText: z.string().max(12000).optional().default(''),
+  fileName: z.string().max(240).optional(),
+  mimeType: z.string().max(120).optional().default('image/png'),
+  screenshotBase64: z.string().optional(),
+  actor: z.string().max(100).optional().default('ai-agent'),
+});
+export type CreateStepEvidenceInput = z.input<typeof CreateStepEvidenceInputSchema>;
+
+export interface LifecycleStepEvidenceDTO {
+  id: number;
+  projectId: number;
+  releaseVersionId: number;
+  versionName: string;
+  entityType: StepEvidenceEntityType;
+  entityKey: string;
+  stepIndex: number;
+  title: string;
+  status: StepEvidenceStatus;
+  logText: string;
+  screenshotUrl: string;
+  screenshotPath: string;
+  mimeType: string;
+  actor: string;
+  createdAt: string;
+}
+
+export interface LinkedCaseEvidenceDTO {
+  caseKey: string;
+  caseVersionNo: number;
+  title: string;
+  featureKey: string;
+  featureName: string;
+  caseType: CaseType;
+  priority: Priority;
+  designMethod: DesignMethod;
+  requirementRef: string;
+  automationRef: string;
+  preconditions: string;
+  steps: TestStep[];
+  expectedResult: string;
+  effectiveStatus: ResultStatus | 'untested';
+  durationMs: number | null;
+  runId: number | null;
+  roundNo: number | null;
+  resultId: number | null;
+  errorMessage: string;
+  stackTrace: string;
+  assertionDiff: AssertionDiff | null;
+  consoleLogs: ConsoleLogEntry[];
+  networkErrors: NetworkErrorEntry[];
+  artifacts: EvidenceArtifactDTO[];
+}
+
+export interface TaskDetailDTO {
+  task: DevTaskDTO;
+  stepEvidences: LifecycleStepEvidenceDTO[];
+  linkedCases: LinkedCaseEvidenceDTO[];
+  versionScreenshotCases: LinkedCaseEvidenceDTO[];
+}
+
+export interface DecisionDetailDTO {
+  decision: ProjectDecisionDTO;
+  stepEvidences: LifecycleStepEvidenceDTO[];
+  linkedCases: LinkedCaseEvidenceDTO[];
+  versionScreenshotCases: LinkedCaseEvidenceDTO[];
+}

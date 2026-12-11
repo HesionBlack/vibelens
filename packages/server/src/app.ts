@@ -30,7 +30,7 @@ export async function createApp(options: CreateServerOptions = {}) {
   const storage = new ArtifactStorage(config.artifactsDir);
   const sse = new SseBus();
   const service = new PlatformService(db, storage, sse);
-  const lifecycle = new LifecycleService(db, service, sse);
+  const lifecycle = new LifecycleService(db, service, storage, sse);
 
   if (options.autoSeedIfEmpty !== false && service.listProjects().length === 0) {
     seedDemoProject(service, false);
