@@ -16,6 +16,7 @@ import {
   KanbanSquare,
   ListChecks,
   MessageSquarePlus,
+  Network,
   Rocket,
   Save,
   Scale,
@@ -300,6 +301,12 @@ export function LifecyclePage() {
               {overview.overallProgress}%
             </span>
           </div>
+          <Button size="sm" variant="outline" asChild>
+            <Link to="/mindmap">
+              <Network className="size-3.5" />
+              状态脑图
+            </Link>
+          </Button>
           <Button
             size="sm"
             variant="outline"

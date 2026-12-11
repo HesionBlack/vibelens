@@ -4,6 +4,7 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { WorkspaceProvider } from '@/context/WorkspaceContext';
 import { AppShell } from '@/components/layout/AppShell';
 import { LifecyclePage } from '@/pages/LifecyclePage';
+import { MindMapPage } from '@/pages/MindMapPage';
 import { TasksPage } from '@/pages/TasksPage';
 import { ReleasePage } from '@/pages/ReleasePage';
 import { OverviewPage } from '@/pages/OverviewPage';
@@ -32,6 +33,7 @@ export function App() {
             <AppShell>
               <Routes>
                 <Route path="/" element={<LifecyclePage />} />
+                <Route path="/mindmap" element={<MindMapPage />} />
                 <Route path="/tasks" element={<TasksPage />} />
                 <Route path="/release" element={<ReleasePage />} />
                 <Route path="/quality" element={<OverviewPage />} />

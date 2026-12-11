@@ -15,6 +15,7 @@ import {
   LayoutDashboard,
   ListChecks,
   Moon,
+  Network,
   Plus,
   Rocket,
   Settings,
@@ -61,6 +62,7 @@ const NAV_GROUPS = [
     label: 'VibeCoding 全生命周期',
     items: [
       { to: '/', label: '项目指挥台', icon: Compass, end: true },
+      { to: '/mindmap', label: '项目状态脑图', icon: Network },
       { to: '/tasks', label: '需求与任务看板', icon: KanbanSquare },
       { to: '/release', label: '发布与验收中心', icon: Rocket },
     ],
