@@ -1,0 +1,1002 @@
+#!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
+import { execSync, spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { Command } from 'commander';
+import pc from 'picocolors';
+import {
+  SKILL_TARGETS,
+  TESTLENS_SKILL_MD,
+  renderCursorRuleMdc,
+  renderPromptTemplate,
+  type PromptTemplateItem,
+} from '@testlens/agent-skill';
+import {
+  formatMethodologyPromptSection,
+  type DevTaskDTO,
+  type FixPacketDTO,
+  type LifecycleOverviewDTO,
+  type MethodologyCoverageReportDTO,
+  type MethodologyPolicy,
+  type ProjectDecisionDTO,
+  type QualityGateResultDTO,
+  type TestRunDTO,
+  type UpsertDevTaskInput,
+  type UpsertTestCaseInput,
+} from '@testlens/shared';
+import { resolveConnection, writeLocalConfig } from './config.js';
+import { TestlensClient } from './client.js';
+import { parseReportFile, type SupportedFramework } from './adapters/index.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+function detectGitInfo(): { branch: string; commit: string } {
+  try {
+    const branch = execSync('git rev-parse --abbrev-ref HEAD', {
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+      .toString()
+      .trim();
+    const commit = execSync('git rev-parse --short HEAD', {
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+      .toString()
+      .trim();
+    return { branch, commit };
+  } catch {
+    return { branch: '', commit: '' };
+  }
+}
+
+function outputData(data: unknown, asJson: boolean, humanPrinter?: () => void) {
+  if (asJson) {
+    process.stdout.write(`${JSON.stringify(data, null, 2)}\n`);
+  } else if (humanPrinter) {
+    humanPrinter();
+  } else {
+    process.stdout.write(`${JSON.stringify(data, null, 2)}\n`);
+  }
+}
+
+function requireProjectKey(projectKey: string): string {
+  if (!projectKey) {
+    throw new Error(
+      '未指定项目 Key。请传入 --project <key> 或先在项目根目录运行 "testlens init --project <key> --name <name>"。',
+    );
+  }
+  return projectKey;
+}
+
+const program = new Command();
+program
+  .name('testlens')
+  .description('TestLens AI — 本地 AI 驱动测试可视化平台 CLI（供本地 AI 编程工具调用）')
+  .version('1.0.0', '--cli-version', '显示 TestLens CLI 版本')
+  .option('-u, --url <url>', '本地 TestLens 服务地址 (默认 http://127.0.0.1:4310)')
+  .option('-p, --project <key>', '目标项目 Key (默认读取 .testlens.json)');
+
+function getCtx() {
+  const opts = program.opts<{ url?: string; project?: string }>();
+  const conn = resolveConnection(opts);
+  return {
+    ...conn,
+    client: new TestlensClient(conn.serverUrl),
+  };
+}
+
+// ==================== server ====================
+const serverCmd = program.command('server').description('管理本地 TestLens 服务');
+serverCmd
+  .command('start')
+  .description('启动本地单进程 TestLens 服务（API + SSE + Web UI）')
+  .option('--port <port>', '监听端口', '4310')
+  .option('--host <host>', '监听地址', '127.0.0.1')
+  .option('--no-seed', '空数据库时不自动导入 Demo 数据')
+  .action((opts: { port: string; host: string; seed: boolean }) => {
+    const serverEntry = path.resolve(__dirname, '../../server/dist/index.js');
+    if (!fs.existsSync(serverEntry)) {
+      console.error(pc.red(`未找到已构建的服务端入口: ${serverEntry}，请先在仓库根目录运行 pnpm build`));
+      process.exit(1);
+    }
+    const child = spawn(process.execPath, [serverEntry], {
+      stdio: 'inherit',
+      env: {
+        ...process.env,
+        TESTLENS_PORT: opts.port,
+        TESTLENS_HOST: opts.host,
+        TESTLENS_AUTO_SEED: opts.seed ? 'true' : 'false',
+      },
+    });
+    child.on('exit', (code) => process.exit(code ?? 0));
+  });
+
+// ==================== init ====================
+program
+  .command('init')
+  .description('在当前代码仓库生成 .testlens.json 并在本地服务注册项目')
+  .requiredOption('--project <key>', '项目唯一 Key')
+  .requiredOption('--name <name>', '项目名称')
+  .option('--version-name <ver>', '默认活跃版本', 'v1.0.0')
+  .option('--json', 'JSON 输出', false)
+  .action(async (opts: { project: string; name: string; versionName: string; json: boolean }) => {
+    const ctx = getCtx();
+    const git = detectGitInfo();
+    const configPath = writeLocalConfig(process.cwd(), {
+      serverUrl: ctx.serverUrl,
+      projectKey: opts.project,
+      projectName: opts.name,
+      defaultVersion: opts.versionName,
+    });
+
+    let serverSynced = false;
+    try {
+      await ctx.client.post('/api/v1/projects', {
+        key: opts.project,
+        name: opts.name,
+        repoPath: process.cwd(),
+        defaultBranch: git.branch || 'main',
+      });
+      await ctx.client.post(`/api/v1/projects/${opts.project}/versions`, {
+        versionName: opts.versionName,
+        status: 'testing',
+        gitBranch: git.branch || 'main',
+        inheritScope: false,
+      });
+      serverSynced = true;
+    } catch {
+      serverSynced = false;
+    }
+
+    outputData(
+      { ok: true, configPath, projectKey: opts.project, serverUrl: ctx.serverUrl, serverSynced },
+      opts.json,
+      () => {
+        console.log(pc.green(`✓ 已初始化 ${configPath}`));
+        console.log(`  项目: ${opts.project} (${opts.name})`);
+        console.log(`  服务同步: ${serverSynced ? pc.green('已同步') : pc.yellow('服务未启动，已仅写入本地配置')}`);
+      },
+    );
+  });
+
+// ==================== status ====================
+program
+  .command('status')
+  .description('检查本地 TestLens 服务状态、当前绑定项目及活跃版本')
+  .option('--json', 'JSON 输出', false)
+  .action(async (opts: { json: boolean }) => {
+    const ctx = getCtx();
+    const health = await ctx.client.get<Record<string, unknown>>('/api/v1/health');
+    let versions: unknown[] = [];
+    if (ctx.projectKey) {
+      try {
+        const res = await ctx.client.get<{ items: unknown[] }>(
+          `/api/v1/projects/${ctx.projectKey}/versions`,
+        );
+        versions = res.items;
+      } catch {
+        versions = [];
+      }
+    }
+    const payload = {
+      ok: true,
+      serverUrl: ctx.serverUrl,
+      configPath: ctx.configPath,
+      projectKey: ctx.projectKey || null,
+      defaultVersion: ctx.defaultVersion || null,
+      health,
+      versions,
+    };
+    outputData(payload, opts.json, () => {
+      console.log(pc.green('✓ TestLens 本地服务在线:'), ctx.serverUrl);
+      console.log('  当前项目:', ctx.projectKey || '(未绑定，可运行 testlens init)');
+      console.log('  版本数量:', versions.length);
+    });
+  });
+
+// ==================== version ====================
+const versionCmd = program.command('version').description('多版本迭代管理（创建、继承基线、跨版本对比）');
+
+versionCmd
+  .command('list')
+  .option('--json', 'JSON 输出', false)
+  .action(async (opts: { json: boolean }) => {
+    const ctx = getCtx();
+    const key = requireProjectKey(ctx.projectKey);
+    const data = await ctx.client.get<{ items: Array<{ versionName: string; status: string; stats?: { overallPassRate: number; plannedTotal: number } }> }>(
+      `/api/v1/projects/${key}/versions`,
+    );
+    outputData(data, opts.json, () => {
+      for (const v of data.items) {
+        console.log(
+          `${pc.bold(v.versionName)} [${v.status}] — 通过率 ${v.stats?.overallPassRate ?? 0}% (${v.stats?.plannedTotal ?? 0} 条计划用例)`,
+        );
+      }
+    });
+  });
+
+versionCmd
+  .command('create <versionName>')
+  .description('创建新迭代版本并可选继承父版本回归基线')
+  .option('--from <parentVersion>', '父版本名称（继承其非废弃用例为 Regression 基线）')
+  .option('--branch <gitBranch>', '关联 Git 分支')
+  .option('--notes <releaseNotes>', '版本说明', '')
+  .option('--json', 'JSON 输出', false)
+  .action(
+    async (
+      versionName: string,
+      opts: { from?: string; branch?: string; notes: string; json: boolean },
+    ) => {
+      const ctx = getCtx();
+      const key = requireProjectKey(ctx.projectKey);
+      const git = detectGitInfo();
+      const created = await ctx.client.post(`/api/v1/projects/${key}/versions`, {
+        versionName,
+        parentVersionName: opts.from ?? null,
+        gitBranch: opts.branch || git.branch || 'main',
+        releaseNotes: opts.notes,
+        inheritScope: Boolean(opts.from),
+      });
+      outputData(created, opts.json, () => {
+        console.log(
+          pc.green(`✓ 已创建版本 ${versionName}`),
+          opts.from ? `(继承自 ${opts.from} 基线)` : '',
+        );
+      });
+    },
+  );
+
+versionCmd
+  .command('diff <fromVersion> <toVersion>')
+  .description('跨版本回归与用例演进对比')
+  .option('--json', 'JSON 输出', false)
+  .action(async (fromVersion: string, toVersion: string, opts: { json: boolean }) => {
+    const ctx = getCtx();
+    const key = requireProjectKey(ctx.projectKey);
+    const diff = await ctx.client.get<{
+      summary: Record<string, number>;
+      entries: unknown[];
+    }>(
+      `/api/v1/projects/${key}/versions-diff?from=${encodeURIComponent(fromVersion)}&to=${encodeURIComponent(toVersion)}`,
+    );
+    outputData(diff, opts.json, () => {
+      console.log(pc.bold(`Version Diff: ${fromVersion} -> ${toVersion}`));
+      console.log(diff.summary);
+    });
+  });
+
+// ==================== case ====================
+const caseCmd = program.command('case').description('多版本测试用例管理与快照升级');
+
+caseCmd
+  .command('list')
+  .option('--version <versionName>', '筛选指定版本计划内用例')
+  .option('--review <status>', '按审核状态筛选: pending | ai_approved | needs_human | approved | rejected')
+  .option('--method <designMethod>', '按测试方法论筛选: scenario | equivalence_partition | boundary_value | decision_table | state_transition | pairwise | error_guessing | security_auth | regression | unspecified')
+  .option('--stale', '仅看过期（Stale）用例', false)
+  .option('--json', 'JSON 输出', false)
+  .action(
+    async (opts: {
+      version?: string;
+      review?: string;
+      method?: string;
+      stale: boolean;
+      json: boolean;
+    }) => {
+      const ctx = getCtx();
+      const key = requireProjectKey(ctx.projectKey);
+      const sp = new URLSearchParams();
+      if (opts.version) sp.set('versionName', opts.version);
+      if (opts.review) sp.set('reviewStatus', opts.review);
+      if (opts.method) sp.set('designMethod', opts.method);
+      if (opts.stale) sp.set('staleOnly', 'true');
+      const data = await ctx.client.get<{
+        items: Array<{
+          caseKey: string;
+          currentVersionNo: number;
+          priority: string;
+          designMethod: string;
+          reviewStatus: string;
+          qualityScore: number;
+          latestVersion: { title: string };
+          effectiveStatus?: string;
+        }>;
+      }>(`/api/v1/projects/${key}/cases?${sp.toString()}`);
+      outputData(data, opts.json, () => {
+        for (const c of data.items) {
+          console.log(
+            `${pc.cyan(c.caseKey)}@v${c.currentVersionNo} [${c.priority}] [${c.designMethod}] [${c.reviewStatus} ${c.qualityScore}分] (${c.effectiveStatus ?? '-'}) ${c.latestVersion.title}`,
+          );
+        }
+      });
+    },
+  );
+
+caseCmd
+  .command('coverage')
+  .description('检查各功能模块的测试设计方法论覆盖率与测试金字塔分布')
+  .option('--version <versionName>', '目标版本名称')
+  .option('--json', 'JSON 输出', false)
+  .action(async (opts: { version?: string; json: boolean }) => {
+    const ctx = getCtx();
+    const key = requireProjectKey(ctx.projectKey);
+    const sp = new URLSearchParams();
+    const ver = opts.version || ctx.defaultVersion;
+    if (ver) {
+      sp.set('versionName', ver);
+    }
+    const report = await ctx.client.get<MethodologyCoverageReportDTO>(
+      `/api/v1/projects/${key}/methodology-coverage${sp.toString() ? `?${sp.toString()}` : ''}`,
+    );
+    outputData(report, opts.json, () => {
+      console.log(
+        pc.bold(
+          `测试设计方法论覆盖率 (${report.projectKey}${report.versionName ? `@${report.versionName}` : ''}): ${report.overallCoverageRate}%`,
+        ),
+      );
+      console.log(
+        `  用例总数: ${report.totalCases} | 已标注方法论: ${report.taggedCases} (${report.taggedRate}%) | 需求锚定: ${report.groundedCases} (${report.groundedRate}%) | 模板: ${report.policy.templateId}`,
+      );
+      console.log(
+        `  测试分层: Unit=${report.pyramidCounts.unit} API=${report.pyramidCounts.api} E2E=${report.pyramidCounts.e2e} Visual=${report.pyramidCounts.visual} AI_Eval=${report.pyramidCounts.ai_eval}`,
+      );
+      if (report.missingRequired.length > 0) {
+        console.log(pc.yellow(`  缺失必选方法论: ${report.missingRequired.join(', ')}`));
+      }
+      for (const f of report.features) {
+        const miss = f.missingRequired.length > 0 ? pc.yellow(` 缺: ${f.missingRequired.join(',')}`) : pc.green(' 全覆盖');
+        console.log(`  - ${f.featureKey} (${f.featureName}): ${f.totalCases} 条, 覆盖 ${f.coverageRate}%${miss}`);
+      }
+    });
+  });
+
+caseCmd
+  .command('review [caseKey]')
+  .description('AI 自动初审（--auto）或写入单条用例的独立评审结论')
+  .option('--auto', '按系统设置中的自动审核策略批量审核用例', false)
+  .option('--version <versionName>', '目标版本名称（配合 --auto 使用）')
+  .option('--status <status>', '审核结论: ai_approved | approved | needs_human | rejected | deprecated')
+  .option('--score <number>', '质量评分 (0-100)')
+  .option('--by <reviewer>', '审核人/AI 角色标识', 'ai-reviewer')
+  .option('--note <text>', '审核评语/改进建议', '')
+  .option('--json', 'JSON 输出', false)
+  .action(
+    async (
+      caseKey: string | undefined,
+      opts: {
+        auto: boolean;
+        version?: string;
+        status?: string;
+        score?: string;
+        by: string;
+        note: string;
+        json: boolean;
+      },
+    ) => {
+      const ctx = getCtx();
+      const key = requireProjectKey(ctx.projectKey);
+
+      if (opts.auto) {
+        const res = await ctx.client.post<{
+          evaluated: number;
+          aiApproved: number;
+          needsHuman: number;
+          pending: number;
+          skippedHumanApproved: number;
+        }>(`/api/v1/projects/${key}/cases/auto-review`, {
+          versionName: opts.version || ctx.defaultVersion,
+        });
+        outputData(res, opts.json, () => {
+          console.log(
+            pc.green(
+              `✓ AI 自动初审完成：共评估 ${res.evaluated} 条 → AI 放行 ${res.aiApproved} 条，转人工复核 ${res.needsHuman} 条（跳过已人工确认 ${res.skippedHumanApproved} 条）`,
+            ),
+          );
+        });
+        return;
+      }
+
+      if (!caseKey || !opts.status) {
+        throw new Error('请使用 --auto 批量初审，或指定 <caseKey> 与 --status <状态>');
+      }
+      const res = await ctx.client.patch(
+        `/api/v1/projects/${key}/cases/${encodeURIComponent(caseKey)}/review`,
+        {
+          reviewStatus: opts.status,
+          reviewedBy: opts.by,
+          reviewNote: opts.note,
+          ...(opts.score !== undefined ? { qualityScore: Number(opts.score) } : {}),
+        },
+      );
+      outputData(res, opts.json, () => {
+        console.log(pc.green(`✓ 已写入 ${caseKey} 审核结论 -> ${opts.status} (${opts.by})`));
+      });
+    },
+  );
+
+caseCmd
+  .command('upsert')
+  .description('从 JSON 文件批量创建或自动升级用例不可变快照版本')
+  .requiredOption('--file <jsonFile>', '用例 JSON 文件路径（数组或 { cases: [...] }）')
+  .option('--version <versionName>', '归属版本名称')
+  .option('--json', 'JSON 输出', false)
+  .action(async (opts: { file: string; version?: string; json: boolean }) => {
+    const ctx = getCtx();
+    const key = requireProjectKey(ctx.projectKey);
+    const raw = JSON.parse(fs.readFileSync(path.resolve(opts.file), 'utf-8')) as
+      | UpsertTestCaseInput[]
+      | { cases: UpsertTestCaseInput[] };
+    const cases = Array.isArray(raw) ? raw : raw.cases;
+    const res = await ctx.client.post(`/api/v1/projects/${key}/cases/upsert`, {
+      versionName: opts.version || ctx.defaultVersion,
+      cases,
+    });
+    outputData(res, opts.json, () => {
+      console.log(pc.green('✓ 用例同步完成:'), res);
+    });
+  });
+
+caseCmd
+  .command('mark-stale <caseKey>')
+  .description('标记受迭代波及的存量用例为 Stale（待复核）')
+  .option('--reason <reason>', '过期原因说明', '代码迭代导致需复核')
+  .option('--clear', '清除 Stale 标记', false)
+  .option('--json', 'JSON 输出', false)
+  .action(async (caseKey: string, opts: { reason: string; clear: boolean; json: boolean }) => {
+    const ctx = getCtx();
+    const key = requireProjectKey(ctx.projectKey);
+    const res = await ctx.client.patch(
+      `/api/v1/projects/${key}/cases/${encodeURIComponent(caseKey)}/stale`,
+      { isStale: !opts.clear, reason: opts.reason },
+    );
+    outputData(res, opts.json, () => {
+      console.log(pc.green(`✓ 已${opts.clear ? '清除' : '标记'} ${caseKey} Stale 状态`));
+    });
+  });
+
+// ==================== ingest & run ====================
+program
+  .command('ingest')
+  .description('解析 Playwright / Vitest / JUnit / Generic 报告并上报执行结果与截图证据')
+  .requiredOption('--framework <name>', '报告类型: playwright | vitest | junit | generic')
+  .requiredOption('--report <file>', '测试报告文件路径')
+  .option('--version <versionName>', '目标迭代版本号')
+  .option('--partial', '标记为修复后的局部重跑（Partial Run）', false)
+  .option('--branch <gitBranch>', 'Git 分支')
+  .option('--commit <gitCommit>', 'Git Commit SHA')
+  .option('--trigger <source>', '触发来源', 'cli')
+  .option('--json', 'JSON 输出', false)
+  .action(
+    async (opts: {
+      framework: SupportedFramework;
+      report: string;
+      version?: string;
+      partial: boolean;
+      branch?: string;
+      commit?: string;
+      trigger: string;
+      json: boolean;
+    }) => {
+      const ctx = getCtx();
+      const key = requireProjectKey(ctx.projectKey);
+      const versionName = opts.version || ctx.defaultVersion;
+      if (!versionName) {
+        throw new Error('请通过 --version <versionName> 指定目标版本号');
+      }
+      const results = parseReportFile(opts.framework, opts.report);
+      if (results.length === 0) {
+        throw new Error(`未在报告中解析到任何测试用例结果: ${opts.report}`);
+      }
+      const git = detectGitInfo();
+      const run = await ctx.client.post<TestRunDTO>('/api/v1/runs/ingest', {
+        projectKey: key,
+        versionName,
+        runType: opts.partial ? 'partial' : 'full',
+        framework: opts.framework,
+        triggerSource: opts.trigger,
+        gitBranch: opts.branch || git.branch,
+        gitCommit: opts.commit || git.commit,
+        results,
+      });
+
+      outputData(run, opts.json, () => {
+        console.log(
+          pc.green(
+            `✓ 上报成功: ${key}@${versionName} Round #${run.roundNo} (${run.runType})`,
+          ),
+        );
+        console.log(
+          `  通过 ${run.summary.passed} | 失败 ${run.summary.failed} | 通过率 ${run.summary.passRate}%`,
+        );
+        console.log(`  看板地址: ${ctx.serverUrl}/runs?runId=${run.id}`);
+      });
+    },
+  );
+
+const runCmd = program.command('run').description('查询执行批次与对比 Run Diff');
+runCmd
+  .command('diff <runA> <runB>')
+  .option('--json', 'JSON 输出', false)
+  .action(async (runA: string, runB: string, opts: { json: boolean }) => {
+    const ctx = getCtx();
+    const diff = await ctx.client.get(`/api/v1/runs-diff?runA=${runA}&runB=${runB}`);
+    outputData(diff, opts.json);
+  });
+
+// ==================== triage, fix-packet & fix ====================
+const triageCmd = program.command('triage').description('查看失败指纹聚类');
+triageCmd
+  .command('list')
+  .requiredOption('--version <versionName>', '目标版本号')
+  .option('--json', 'JSON 输出', false)
+  .action(async (opts: { version: string; json: boolean }) => {
+    const ctx = getCtx();
+    const key = requireProjectKey(ctx.projectKey);
+    const data = await ctx.client.get<{ items: Array<{ errorSignature: string; affectedCount: number; triageStatus: string; sampleErrorMessage: string }> }>(
+      `/api/v1/projects/${key}/triage?versionName=${encodeURIComponent(opts.version)}`,
+    );
+    outputData(data, opts.json, () => {
+      if (data.items.length === 0) {
+        console.log(pc.green(`✓ 版本 ${opts.version} 当前无未解决失败聚类`));
+        return;
+      }
+      for (const c of data.items) {
+        console.log(
+          `${pc.red(c.errorSignature)} (${c.affectedCount} 条, ${c.triageStatus}): ${c.sampleErrorMessage}`,
+        );
+      }
+    });
+  });
+
+program
+  .command('fix-packet')
+  .description('拉取高信噪比 AI Fix Packet（含护栏、堆栈、断言 Diff、截图路径与历史尝试）')
+  .requiredOption('--version <versionName>', '目标版本号')
+  .option('--cluster <errorSignature>', '指定错误指纹聚类')
+  .option('--case <caseKey>', '指定单个失败用例 Key')
+  .option('--format <fmt>', '输出格式: json | md', 'md')
+  .action(
+    async (opts: {
+      version: string;
+      cluster?: string;
+      case?: string;
+      format: 'json' | 'md';
+    }) => {
+      const ctx = getCtx();
+      const key = requireProjectKey(ctx.projectKey);
+      const sp = new URLSearchParams({ versionName: opts.version });
+      if (opts.cluster) sp.set('cluster', opts.cluster);
+      if (opts.case) sp.set('caseKey', opts.case);
+      const packet = await ctx.client.get<FixPacketDTO>(
+        `/api/v1/projects/${key}/fix-packet?${sp.toString()}`,
+      );
+      if (opts.format === 'json') {
+        process.stdout.write(`${JSON.stringify(packet, null, 2)}\n`);
+      } else {
+        process.stdout.write(`${packet.markdown}\n`);
+      }
+    },
+  );
+
+const fixCmd = program.command('fix').description('记录 AI 修复轮次与提交');
+fixCmd
+  .command('record')
+  .requiredOption('--version <versionName>', '目标版本号')
+  .requiredOption('--summary <text>', '修复摘要说明')
+  .option('--case <caseKey>', '关联用例 Key')
+  .option('--cluster <sig>', '关联错误指纹')
+  .option('--commit <sha>', '修复 Commit SHA')
+  .option('--agent <name>', 'AI 工具名称', 'local-ai-agent')
+  .option('--outcome <outcome>', '状态: pending | fixed | still_failing', 'pending')
+  .option('--json', 'JSON 输出', false)
+  .action(
+    async (opts: {
+      version: string;
+      summary: string;
+      case?: string;
+      cluster?: string;
+      commit?: string;
+      agent: string;
+      outcome: string;
+      json: boolean;
+    }) => {
+      const ctx = getCtx();
+      const key = requireProjectKey(ctx.projectKey);
+      const git = detectGitInfo();
+      const res = await ctx.client.post(`/api/v1/projects/${key}/fix-attempts`, {
+        versionName: opts.version,
+        caseKey: opts.case,
+        errorSignature: opts.cluster || '',
+        commitSha: opts.commit || git.commit,
+        agentName: opts.agent,
+        summary: opts.summary,
+        outcome: opts.outcome,
+      });
+      outputData(res, opts.json, () => {
+        console.log(pc.green('✓ 已记录 AI 修复轮次'));
+      });
+    },
+  );
+
+// ==================== lifecycle, task, decision, note ====================
+const lifecycleCmd = program
+  .command('lifecycle')
+  .description('VibeCoding 全生命周期 6 阶段进度追踪与引导');
+
+lifecycleCmd
+  .command('status')
+  .description('查看当前版本 6 阶段进度、待拍板事项与模块交付总览')
+  .option('--version <versionName>', '目标版本号')
+  .option('--json', 'JSON 输出', false)
+  .action(async (opts: { version?: string; json: boolean }) => {
+    const ctx = getCtx();
+    const key = requireProjectKey(ctx.projectKey);
+    const ver = opts.version || ctx.defaultVersion;
+    const sp = new URLSearchParams();
+    if (ver) sp.set('versionName', ver);
+    const data = await ctx.client.get<LifecycleOverviewDTO>(
+      `/api/v1/projects/${key}/lifecycle${sp.toString() ? `?${sp.toString()}` : ''}`,
+    );
+    outputData(data, opts.json, () => {
+      console.log(
+        pc.bold(
+          `VibeCoding 全生命周期状态 (${data.project.name} @ ${data.versionName}) — 总进度 ${data.overallProgress}%`,
+        ),
+      );
+      for (const s of data.stages) {
+        const tag =
+          s.status === 'completed'
+            ? pc.green('[完成]')
+            : s.status === 'waiting_human'
+              ? pc.yellow('[待人类确认]')
+              : s.status === 'in_progress'
+                ? pc.cyan('[进行中]')
+                : pc.dim('[未开始]');
+        console.log(`  0${s.order} ${s.shortTitle} ${tag} (${s.checklistDone}/${s.checklistTotal}) — ${s.liveHint}`);
+      }
+      console.log(`  下一步引导: ${pc.bold(data.nextGuidance.headline)}`);
+    });
+  });
+
+lifecycleCmd
+  .command('stage <stageId>')
+  .description('更新阶段状态与产出摘要: ideation | design | planning | coding | verification | release')
+  .option('--version <versionName>', '目标版本号')
+  .option('--status <status>', 'not_started | in_progress | waiting_human | completed')
+  .option('--summary <text>', '阶段产出摘要（人类可读）')
+  .option('--doc <path>', '关联文档路径（如 docs/PRD.md）')
+  .option('--by <actor>', '操作方', 'ai-agent')
+  .option('--json', 'JSON 输出', false)
+  .action(
+    async (
+      stageId: string,
+      opts: {
+        version?: string;
+        status?: string;
+        summary?: string;
+        doc?: string;
+        by: string;
+        json: boolean;
+      },
+    ) => {
+      const ctx = getCtx();
+      const key = requireProjectKey(ctx.projectKey);
+      const res = await ctx.client.patch(
+        `/api/v1/projects/${key}/lifecycle/stages/${encodeURIComponent(stageId)}`,
+        {
+          versionName: opts.version || ctx.defaultVersion,
+          ...(opts.status ? { status: opts.status } : {}),
+          ...(opts.summary !== undefined ? { summary: opts.summary } : {}),
+          ...(opts.doc !== undefined ? { docRef: opts.doc } : {}),
+          updatedBy: opts.by,
+        },
+      );
+      outputData(res, opts.json, () => {
+        console.log(pc.green(`✓ 已更新阶段 ${stageId}`), opts.status ? `-> ${opts.status}` : '');
+      });
+    },
+  );
+
+const taskCmd = program.command('task').description('VibeCoding 开发任务看板与进度同步');
+
+taskCmd
+  .command('list')
+  .option('--version <versionName>', '目标版本号')
+  .option('--status <status>', 'todo | in_progress | in_review | done | blocked')
+  .option('--json', 'JSON 输出', false)
+  .action(async (opts: { version?: string; status?: string; json: boolean }) => {
+    const ctx = getCtx();
+    const key = requireProjectKey(ctx.projectKey);
+    const sp = new URLSearchParams();
+    const ver = opts.version || ctx.defaultVersion;
+    if (ver) sp.set('versionName', ver);
+    if (opts.status) sp.set('status', opts.status);
+    const res = await ctx.client.get<{ items: DevTaskDTO[] }>(
+      `/api/v1/projects/${key}/tasks?${sp.toString()}`,
+    );
+    outputData(res, opts.json, () => {
+      for (const t of res.items) {
+        console.log(
+          `${pc.cyan(t.taskKey)} [${t.priority}] [${t.status}]${t.featureKey ? ` (${t.featureKey})` : ''} ${t.title}`,
+        );
+      }
+    });
+  });
+
+taskCmd
+  .command('upsert')
+  .description('从 JSON 文件批量同步开发任务卡片')
+  .requiredOption('--file <jsonFile>', '任务 JSON 文件路径（数组或 { tasks: [...] }）')
+  .option('--version <versionName>', '目标版本号')
+  .option('--json', 'JSON 输出', false)
+  .action(async (opts: { file: string; version?: string; json: boolean }) => {
+    const ctx = getCtx();
+    const key = requireProjectKey(ctx.projectKey);
+    const raw = JSON.parse(fs.readFileSync(path.resolve(opts.file), 'utf-8')) as
+      | UpsertDevTaskInput[]
+      | { tasks: UpsertDevTaskInput[] };
+    const tasks = Array.isArray(raw) ? raw : raw.tasks;
+    const res = await ctx.client.post<{ created: number; updated: number }>(
+      `/api/v1/projects/${key}/tasks/upsert`,
+      { versionName: opts.version || ctx.defaultVersion, tasks },
+    );
+    outputData(res, opts.json, () => {
+      console.log(pc.green(`✓ 已同步任务：新增 ${res.created} / 更新 ${res.updated}`));
+    });
+  });
+
+taskCmd
+  .command('update <taskKey>')
+  .description('更新单条任务状态、Commit 或阻塞原因')
+  .option('--version <versionName>', '目标版本号')
+  .option('--status <status>', 'todo | in_progress | in_review | done | blocked')
+  .option('--commit <sha>', '关联 Git Commit')
+  .option('--blocker <reason>', '阻塞说明')
+  .option('--json', 'JSON 输出', false)
+  .action(
+    async (
+      taskKey: string,
+      opts: { version?: string; status?: string; commit?: string; blocker?: string; json: boolean },
+    ) => {
+      const ctx = getCtx();
+      const key = requireProjectKey(ctx.projectKey);
+      const res = await ctx.client.patch(
+        `/api/v1/projects/${key}/tasks/${encodeURIComponent(taskKey)}`,
+        {
+          versionName: opts.version || ctx.defaultVersion,
+          ...(opts.status ? { status: opts.status } : {}),
+          ...(opts.commit !== undefined ? { commitSha: opts.commit } : {}),
+          ...(opts.blocker !== undefined ? { blockerReason: opts.blocker } : {}),
+          actor: 'ai-agent',
+        },
+      );
+      outputData(res, opts.json, () => {
+        console.log(pc.green(`✓ 已更新任务 ${taskKey}`), opts.status ? `-> ${opts.status}` : '');
+      });
+    },
+  );
+
+const decisionCmd = program.command('decision').description('需求歧义、架构取舍与人类拍板队列');
+
+decisionCmd
+  .command('list')
+  .option('--version <versionName>', '目标版本号')
+  .option('--status <status>', 'pending | approved | rejected | superseded')
+  .option('--json', 'JSON 输出', false)
+  .action(async (opts: { version?: string; status?: string; json: boolean }) => {
+    const ctx = getCtx();
+    const key = requireProjectKey(ctx.projectKey);
+    const sp = new URLSearchParams();
+    const ver = opts.version || ctx.defaultVersion;
+    if (ver) sp.set('versionName', ver);
+    if (opts.status) sp.set('status', opts.status);
+    const res = await ctx.client.get<{ items: ProjectDecisionDTO[] }>(
+      `/api/v1/projects/${key}/decisions?${sp.toString()}`,
+    );
+    outputData(res, opts.json, () => {
+      for (const d of res.items) {
+        console.log(`${pc.yellow(d.decisionKey)} [${d.status}] [${d.category}] ${d.title}`);
+      }
+    });
+  });
+
+decisionCmd
+  .command('create')
+  .requiredOption('--title <title>', '决策标题')
+  .option('--version <versionName>', '目标版本号')
+  .option('--stage <stageId>', '所属阶段', 'design')
+  .option('--category <cat>', 'requirement | architecture | ux | risk | conflict', 'requirement')
+  .option('--feature <featureKey>', '关联功能模块')
+  .option('--context <text>', '背景与方案对比', '')
+  .option('--recommend <text>', 'AI 推荐方案', '')
+  .option('--json', 'JSON 输出', false)
+  .action(
+    async (opts: {
+      title: string;
+      version?: string;
+      stage: string;
+      category: string;
+      feature?: string;
+      context: string;
+      recommend: string;
+      json: boolean;
+    }) => {
+      const ctx = getCtx();
+      const key = requireProjectKey(ctx.projectKey);
+      const res = await ctx.client.post<ProjectDecisionDTO>(
+        `/api/v1/projects/${key}/decisions`,
+        {
+          versionName: opts.version || ctx.defaultVersion,
+          stageId: opts.stage,
+          category: opts.category,
+          featureKey: opts.feature || null,
+          title: opts.title,
+          context: opts.context,
+          recommendation: opts.recommend,
+          createdBy: 'ai-agent',
+        },
+      );
+      outputData(res, opts.json, () => {
+        console.log(pc.green(`✓ 已发起待拍板决策 ${res.decisionKey}: ${res.title}`));
+      });
+    },
+  );
+
+decisionCmd
+  .command('resolve <decisionKey>')
+  .requiredOption('--status <status>', 'approved | rejected | superseded')
+  .option('--resolution <text>', '拍板结论', '')
+  .option('--version <versionName>', '目标版本号')
+  .option('--json', 'JSON 输出', false)
+  .action(
+    async (
+      decisionKey: string,
+      opts: { status: string; resolution: string; version?: string; json: boolean },
+    ) => {
+      const ctx = getCtx();
+      const key = requireProjectKey(ctx.projectKey);
+      const res = await ctx.client.patch(
+        `/api/v1/projects/${key}/decisions/${encodeURIComponent(decisionKey)}`,
+        {
+          versionName: opts.version || ctx.defaultVersion,
+          status: opts.status,
+          resolution: opts.resolution,
+          decidedBy: 'human',
+        },
+      );
+      outputData(res, opts.json, () => {
+        console.log(pc.green(`✓ 决策 ${decisionKey} 已更新为 ${opts.status}`));
+      });
+    },
+  );
+
+const noteCmd = program.command('note').description('向项目全生命周期故事线记录人话里程碑');
+noteCmd
+  .command('add')
+  .requiredOption('--title <title>', '里程碑标题')
+  .option('--detail <text>', '详细说明', '')
+  .option('--stage <stageId>', '所属阶段', 'coding')
+  .option('--version <versionName>', '目标版本号')
+  .option('--by <actor>', '记录人', 'ai-agent')
+  .option('--json', 'JSON 输出', false)
+  .action(
+    async (opts: {
+      title: string;
+      detail: string;
+      stage: string;
+      version?: string;
+      by: string;
+      json: boolean;
+    }) => {
+      const ctx = getCtx();
+      const key = requireProjectKey(ctx.projectKey);
+      const res = await ctx.client.post(`/api/v1/projects/${key}/events`, {
+        versionName: opts.version || ctx.defaultVersion,
+        eventType: 'note',
+        stageId: opts.stage,
+        actor: opts.by,
+        title: opts.title,
+        detail: opts.detail,
+      });
+      outputData(res, opts.json, () => {
+        console.log(pc.green(`✓ 已记录里程碑：${opts.title}`));
+      });
+    },
+  );
+
+// ==================== gate ====================
+const gateCmd = program.command('gate').description('质量发布门禁检查');
+gateCmd
+  .command('check')
+  .requiredOption('--version <versionName>', '目标版本号')
+  .option('--json', 'JSON 输出', false)
+  .action(async (opts: { version: string; json: boolean }) => {
+    const ctx = getCtx();
+    const key = requireProjectKey(ctx.projectKey);
+    const gate = await ctx.client.get<QualityGateResultDTO>(
+      `/api/v1/projects/${key}/gate?versionName=${encodeURIComponent(opts.version)}`,
+    );
+    outputData(gate, opts.json, () => {
+      console.log(
+        gate.passed
+          ? pc.green(`✓ 质量门禁通过 (${opts.version})`)
+          : pc.red(`✗ 质量门禁未通过 (${opts.version})`),
+      );
+      for (const c of gate.checks) {
+        console.log(
+          `  ${c.passed ? pc.green('PASS') : pc.red('FAIL')} ${c.name}: ${c.actual} (${c.threshold})`,
+        );
+      }
+    });
+    if (!gate.passed) {
+      process.exitCode = 2;
+    }
+  });
+
+// ==================== skill & prompt ====================
+const skillCmd = program.command('skill').description('安装面向本地 AI 编程工具的 TestLens Skill');
+skillCmd
+  .command('install')
+  .option('--target <target>', '目标工具: agents | claude | codex | cursor | all', 'agents')
+  .option('--dir <directory>', '目标项目目录', process.cwd())
+  .option('--json', 'JSON 输出', false)
+  .action((opts: { target: string; dir: string; json: boolean }) => {
+    const targets =
+      opts.target === 'all'
+        ? SKILL_TARGETS
+        : SKILL_TARGETS.filter((t) => t.id === opts.target);
+
+    if (targets.length === 0) {
+      throw new Error(`不支持的 target: ${opts.target}，可选: agents, claude, codex, cursor, all`);
+    }
+
+    const installed: Array<{ target: string; path: string }> = [];
+    for (const t of targets) {
+      const dest = path.resolve(opts.dir, t.relativePath);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      const content = t.id === 'cursor' ? renderCursorRuleMdc() : TESTLENS_SKILL_MD;
+      fs.writeFileSync(dest, content, 'utf-8');
+      installed.push({ target: t.id, path: dest });
+    }
+
+    outputData({ ok: true, installed }, opts.json, () => {
+      for (const item of installed) {
+        console.log(pc.green(`✓ 已安装 [${item.target}] Skill ->`), item.path);
+      }
+    });
+  });
+
+const promptCmd = program.command('prompt').description('输出面向本地 AI 编程工具的对接提示词');
+promptCmd
+  .command('show <scenario>')
+  .description('场景: stage-ideation | stage-design | stage-plan | stage-build | gen-cases | iterate | report | fix-loop | ai-review | stage-release')
+  .option('--version <ver>', '目标版本号')
+  .option('--base <baseVer>', '基线版本号', 'v1.0.0')
+  .action(async (scenario: PromptTemplateItem['id'], opts: { version?: string; base: string }) => {
+    const ctx = getCtx();
+    let methodologySection: string | undefined;
+    if (ctx.projectKey) {
+      try {
+        const res = await ctx.client.get<{ policy: MethodologyPolicy }>(
+          `/api/v1/projects/${ctx.projectKey}/methodology-policy`,
+        );
+        methodologySection = formatMethodologyPromptSection(res.policy);
+      } catch {
+        // Offline or unregistered project; use built-in default methodology section
+      }
+    }
+    const rendered = renderPromptTemplate(scenario, {
+      projectKey: ctx.projectKey || 'my-app',
+      versionName: opts.version || ctx.defaultVersion || 'v1.1.0',
+      baseVersion: opts.base,
+      serverUrl: ctx.serverUrl,
+      methodologySection,
+    });
+    process.stdout.write(`${rendered}\n`);
+  });
+
+program.parseAsync(process.argv).catch((err: Error) => {
+  console.error(pc.red(`Error: ${err.message}`));
+  process.exit(1);
+});

@@ -1,0 +1,435 @@
+import React, { useState } from 'react';
+import { Link, NavLink, useLocation } from 'react-router-dom';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import {
+  Activity,
+  Bot,
+  Compass,
+  FolderGit2,
+  FolderPlus,
+  GitBranch,
+  Grid3X3,
+  KanbanSquare,
+  Layers,
+  LayoutDashboard,
+  ListChecks,
+  Moon,
+  Plus,
+  Rocket,
+  Settings,
+  Sparkles,
+  Sun,
+  TerminalSquare,
+} from 'lucide-react';
+import { useWorkspace } from '@/context/WorkspaceContext';
+import { api } from '@/lib/api';
+import { cn } from '@/lib/utils';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+
+const NAV_GROUPS = [
+  {
+    label: 'VibeCoding 全生命周期',
+    items: [
+      { to: '/', label: '项目指挥台', icon: Compass, end: true },
+      { to: '/tasks', label: '需求与任务看板', icon: KanbanSquare },
+      { to: '/release', label: '发布与验收中心', icon: Rocket },
+    ],
+  },
+  {
+    label: '测试与质量闭环',
+    items: [
+      { to: '/quality', label: '测试质量大盘', icon: LayoutDashboard },
+      { to: '/cases', label: '测试用例库', icon: ListChecks },
+      { to: '/matrix', label: '多版本演进矩阵', icon: Grid3X3 },
+      { to: '/runs', label: '执行记录与对比', icon: Activity },
+      { to: '/triage', label: 'AI 诊断与修复', icon: Bot },
+    ],
+  },
+  {
+    label: '对接与配置',
+    items: [
+      { to: '/integrations', label: 'AI 工具对接中心', icon: TerminalSquare },
+      { to: '/settings', label: '系统设置', icon: Settings },
+    ],
+  },
+];
+
+export function AppShell({ children }: { children: React.ReactNode }) {
+  const qc = useQueryClient();
+  const location = useLocation();
+  const {
+    projects,
+    versions,
+    projectKey,
+    versionName,
+    setProjectKey,
+    setVersionName,
+    theme,
+    toggleTheme,
+    sseConnected,
+    isLoading,
+  } = useWorkspace();
+
+  const seedDemoMutation = useMutation({
+    mutationFn: () => api.seedDemo(true),
+    onSuccess: (res) => {
+      qc.invalidateQueries();
+      setProjectKey(res.projectKey);
+    },
+  });
+
+  const [newProjOpen, setNewProjOpen] = useState(false);
+  const [projKeyInput, setProjKeyInput] = useState('');
+  const [projNameInput, setProjNameInput] = useState('');
+  const [projRepoInput, setProjRepoInput] = useState('');
+
+  const [newVerOpen, setNewVerOpen] = useState(false);
+  const [verNameInput, setVerNameInput] = useState('');
+  const [parentVerInput, setParentVerInput] = useState<string>('__none__');
+  const [verBranchInput, setVerBranchInput] = useState('main');
+  const [verNotesInput, setVerNotesInput] = useState('');
+
+  const createProjectMutation = useMutation({
+    mutationFn: () =>
+      api.createProject({
+        key: projKeyInput.trim(),
+        name: projNameInput.trim(),
+        repoPath: projRepoInput.trim(),
+      }),
+    onSuccess: (p) => {
+      qc.invalidateQueries({ queryKey: ['projects'] });
+      setProjectKey(p.key);
+      setNewProjOpen(false);
+      setProjKeyInput('');
+      setProjNameInput('');
+      setProjRepoInput('');
+    },
+  });
+
+  const createVersionMutation = useMutation({
+    mutationFn: () =>
+      api.createVersion(projectKey, {
+        versionName: verNameInput.trim(),
+        parentVersionName: parentVerInput === '__none__' ? null : parentVerInput,
+        gitBranch: verBranchInput.trim() || 'main',
+        releaseNotes: verNotesInput.trim(),
+        inheritScope: parentVerInput !== '__none__',
+      }),
+    onSuccess: (v) => {
+      qc.invalidateQueries();
+      setVersionName(v.versionName);
+      setNewVerOpen(false);
+      setVerNameInput('');
+      setVerNotesInput('');
+    },
+  });
+
+  return (
+    <div className="flex min-h-screen w-full bg-background text-foreground">
+      {/* Sidebar */}
+      <aside className="sticky top-0 flex h-screen w-56 shrink-0 flex-col border-r border-border bg-card/70">
+        <div className="flex h-13 items-center gap-2.5 border-b border-border px-4">
+          <div className="flex size-7 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+            <Sparkles className="size-4" />
+          </div>
+          <div className="leading-tight">
+            <div className="text-sm font-bold tracking-tight">TestLens AI</div>
+            <div className="text-[10px] text-muted-foreground">VibeCoding 全生命周期中枢</div>
+          </div>
+        </div>
+
+        <nav className="flex-1 overflow-y-auto space-y-4 p-2.5">
+          {NAV_GROUPS.map((group) => (
+            <div key={group.label} className="space-y-0.5">
+              <div className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/80">
+                {group.label}
+              </div>
+              {group.items.map((item) => (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  end={item.end}
+                  className={({ isActive }) =>
+                    cn(
+                      'flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors',
+                      isActive
+                        ? 'bg-primary text-primary-foreground shadow-2xs'
+                        : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+                    )
+                  }
+                >
+                  <item.icon className="size-3.5 shrink-0" />
+                  <span>{item.label}</span>
+                </NavLink>
+              ))}
+            </div>
+          ))}
+        </nav>
+
+        <div className="border-t border-border p-3 space-y-2">
+          <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+            <span className="flex items-center gap-1.5">
+              <span
+                className={cn(
+                  'size-2 rounded-full',
+                  sseConnected ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500',
+                )}
+              />
+              {sseConnected ? '本地服务已实时同步' : '本地连接重连中...'}
+            </span>
+          </div>
+          <div className="rounded-md bg-muted/70 px-2.5 py-1.5 font-mono text-[10px] text-muted-foreground">
+            CLI: testlens --json
+          </div>
+        </div>
+      </aside>
+
+      {/* Main Column */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Top Global Context Bar */}
+        <header className="sticky top-0 z-30 flex h-13 items-center justify-between gap-3 border-b border-border bg-card/85 px-5 backdrop-blur-sm">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex items-center gap-1.5">
+              <FolderGit2 className="size-3.5 text-muted-foreground" />
+              <Select value={projectKey} onValueChange={setProjectKey}>
+                <SelectTrigger className="w-52">
+                  <SelectValue placeholder="选择被测项目" />
+                </SelectTrigger>
+                <SelectContent>
+                  {projects.map((p) => (
+                    <SelectItem key={p.key} value={p.key}>
+                      {p.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Button
+                variant="outline"
+                size="icon"
+                title="新建项目"
+                onClick={() => setNewProjOpen(true)}
+              >
+                <Plus className="size-3.5" />
+              </Button>
+            </div>
+
+            <div className="h-4 w-px bg-border" />
+
+            <div className="flex items-center gap-1.5">
+              <GitBranch className="size-3.5 text-muted-foreground" />
+              <Select value={versionName} onValueChange={setVersionName}>
+                <SelectTrigger className="w-40 font-mono">
+                  <SelectValue placeholder="选择迭代版本" />
+                </SelectTrigger>
+                <SelectContent>
+                  {versions.map((v) => (
+                    <SelectItem key={v.versionName} value={v.versionName}>
+                      <span className="font-mono">{v.versionName}</span>
+                      <span className="ml-1.5 text-[10px] text-muted-foreground">
+                        ({v.status})
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setParentVerInput(versionName || '__none__');
+                  setNewVerOpen(true);
+                }}
+              >
+                <Layers className="size-3.5" />
+                切出新版本
+              </Button>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {versionName && (
+              <Badge variant="outline" className="hidden md:inline-flex font-mono text-[11px]">
+                {projectKey}@{versionName}
+              </Badge>
+            )}
+            <Button variant="ghost" size="icon" onClick={toggleTheme} title="切换亮色/暗色主题">
+              {theme === 'dark' ? <Sun className="size-4" /> : <Moon className="size-4" />}
+            </Button>
+          </div>
+        </header>
+
+        <main className="flex-1 p-5">
+          {!isLoading && projects.length === 0 && location.pathname !== '/integrations' ? (
+            <div className="mx-auto mt-16 max-w-lg rounded-xl border border-dashed border-border bg-card p-8 text-center shadow-2xs">
+              <div className="mx-auto mb-3 flex size-11 items-center justify-center rounded-xl bg-muted text-foreground">
+                <FolderPlus className="size-5" />
+              </div>
+              <h2 className="text-base font-semibold tracking-tight">当前工作区数据为空</h2>
+              <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+                你可以新建一个被测项目，或在本地代码仓库运行{' '}
+                <code className="rounded bg-muted px-1.5 py-0.5 font-mono">
+                  testlens init --project &lt;key&gt; --name &lt;name&gt;
+                </code>{' '}
+                由 AI 编程工具自动接入。
+              </p>
+              <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+                <Button size="sm" onClick={() => setNewProjOpen(true)}>
+                  <Plus className="size-3.5" />
+                  新建项目
+                </Button>
+                <Button size="sm" variant="outline" asChild>
+                  <Link to="/integrations">
+                    <TerminalSquare className="size-3.5" />
+                    查看 CLI / Skill 对接指引
+                  </Link>
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => seedDemoMutation.mutate()}
+                  disabled={seedDemoMutation.isPending}
+                >
+                  {seedDemoMutation.isPending ? '导入中...' : '加载演示数据'}
+                </Button>
+              </div>
+            </div>
+          ) : (
+            children
+          )}
+        </main>
+      </div>
+
+      {/* Create Project Dialog */}
+      <Dialog open={newProjOpen} onOpenChange={setNewProjOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>新建被测项目</DialogTitle>
+            <DialogDescription>
+              创建本地项目空间后，可在代码仓库运行 `testlens init` 快速绑定 CLI。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <label className="text-xs font-medium">项目标识 Key（英文/数字/中划线）</label>
+              <Input
+                placeholder="例如: insurance-workbench"
+                value={projKeyInput}
+                onChange={(e) => setProjKeyInput(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-medium">项目名称</label>
+              <Input
+                placeholder="例如: 保险团队 AI 工作台"
+                value={projNameInput}
+                onChange={(e) => setProjNameInput(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-medium">本地代码路径（可选）</label>
+              <Input
+                placeholder="例如: E:\AiPrj\aiworkspace\workbench"
+                value={projRepoInput}
+                onChange={(e) => setProjRepoInput(e.target.value)}
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setNewProjOpen(false)}>
+              取消
+            </Button>
+            <Button
+              onClick={() => createProjectMutation.mutate()}
+              disabled={!projKeyInput.trim() || !projNameInput.trim() || createProjectMutation.isPending}
+            >
+              创建项目
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Cut New Version Dialog */}
+      <Dialog open={newVerOpen} onOpenChange={setNewVerOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>切出新迭代版本（多版本继承）</DialogTitle>
+            <DialogDescription>
+              选择父版本后，系统会自动将父版本中所有非废弃用例继承为新版本的「回归（Regression）」基线。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <label className="text-xs font-medium">新版本号</label>
+              <Input
+                placeholder="例如: v1.3.0"
+                value={verNameInput}
+                onChange={(e) => setVerNameInput(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-medium">继承自基线版本</label>
+              <Select value={parentVerInput} onValueChange={setParentVerInput}>
+                <SelectTrigger className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__none__">空白版本（不继承）</SelectItem>
+                  {versions.map((v) => (
+                    <SelectItem key={v.versionName} value={v.versionName}>
+                      {v.versionName}（自动继承为 Regression 基线）
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-medium">Git 分支</label>
+              <Input
+                placeholder="例如: feat/v1.3"
+                value={verBranchInput}
+                onChange={(e) => setVerBranchInput(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-medium">版本变更说明</label>
+              <Textarea
+                placeholder="简述本版本迭代的核心功能与重点测试范围..."
+                value={verNotesInput}
+                onChange={(e) => setVerNotesInput(e.target.value)}
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setNewVerOpen(false)}>
+              取消
+            </Button>
+            <Button
+              onClick={() => createVersionMutation.mutate()}
+              disabled={!verNameInput.trim() || createVersionMutation.isPending}
+            >
+              创建并继承基线
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

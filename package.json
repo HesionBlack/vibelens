@@ -1,0 +1,25 @@
+{
+  "name": "testlens-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "TestLens AI - Local-first AI-driven testing visualization platform with multi-version tracking and CLI/Skill integration",
+  "packageManager": "pnpm@10.19.0",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter @testlens/server --filter @testlens/web dev",
+    "dev:server": "pnpm --filter @testlens/server dev",
+    "dev:web": "pnpm --filter @testlens/web dev",
+    "build": "pnpm --filter @testlens/shared build && pnpm --filter @testlens/agent-skill build && pnpm --filter @testlens/web build && pnpm --filter @testlens/server build && pnpm --filter @testlens/cli build",
+    "start": "node packages/server/dist/index.js",
+    "seed": "pnpm --filter @testlens/server seed",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck",
+    "cli": "node packages/cli/dist/bin.js"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2"
+  }
+}
