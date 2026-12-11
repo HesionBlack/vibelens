@@ -503,9 +503,7 @@ export function ManageVersionsDialog({
       setNotice(`已删除版本 ${deletedName}`);
       if (activeVersionName === deletedName) {
         const remaining = versionsDesc.filter((v) => v.versionName !== deletedName);
-        if (remaining.length > 0) {
-          onSelectVersion(remaining[0].versionName);
-        }
+        onSelectVersion(remaining.length > 0 ? remaining[0].versionName : '');
       }
     },
     onError: (err) => {
@@ -790,38 +788,37 @@ export function ManageVersionsDialog({
                               <Archive className="size-3.5" />
                             </Button>
                           )}
-                          {versions.length > 1 &&
-                            (isDeleting ? (
-                              <div className="inline-flex items-center gap-1">
-                                <Button
-                                  size="sm"
-                                  variant="destructive"
-                                  className="h-7 px-2 text-[10px]"
-                                  disabled={deleteMutation.isPending}
-                                  onClick={() => deleteMutation.mutate(v.versionName)}
-                                >
-                                  确认删
-                                </Button>
-                                <Button
-                                  size="icon"
-                                  variant="ghost"
-                                  className="h-7 w-6"
-                                  onClick={() => setConfirmDelete(null)}
-                                >
-                                  <X className="size-3" />
-                                </Button>
-                              </div>
-                            ) : (
+                          {isDeleting ? (
+                            <div className="inline-flex items-center gap-1">
+                              <Button
+                                size="sm"
+                                variant="destructive"
+                                className="h-7 px-2 text-[10px]"
+                                disabled={deleteMutation.isPending}
+                                onClick={() => deleteMutation.mutate(v.versionName)}
+                              >
+                                确认删
+                              </Button>
                               <Button
                                 size="icon"
                                 variant="ghost"
-                                className="h-7 w-7 text-muted-foreground hover:text-rose-600 hover:bg-rose-500/10"
-                                title="删除此版本（适用于清理误建版本）"
-                                onClick={() => setConfirmDelete(v.versionName)}
+                                className="h-7 w-6"
+                                onClick={() => setConfirmDelete(null)}
                               >
-                                <Trash2 className="size-3.5" />
+                                <X className="size-3" />
                               </Button>
-                            ))}
+                            </div>
+                          ) : (
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              className="h-7 w-7 text-muted-foreground hover:text-rose-600 hover:bg-rose-500/10"
+                              title="删除此版本"
+                              onClick={() => setConfirmDelete(v.versionName)}
+                            >
+                              <Trash2 className="size-3.5" />
+                            </Button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -835,6 +832,100 @@ export function ManageVersionsDialog({
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             关闭
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function DeleteVersionDialog({
+  open,
+  onOpenChange,
+  projectKey,
+  projectName,
+  version,
+  versions,
+  onDeleted,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  projectKey: string;
+  projectName?: string;
+  version?: ReleaseVersionDTO;
+  versions: ReleaseVersionDTO[];
+  onDeleted: (nextVersionName: string) => void;
+}) {
+  const qc = useQueryClient();
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const deleteMutation = useMutation({
+    mutationFn: () => api.deleteVersion(projectKey, version!.versionName),
+    onSuccess: () => {
+      const remainingDesc = [...versions]
+        .reverse()
+        .filter((v) => v.versionName !== version?.versionName);
+      const nextVer =
+        remainingDesc.find((v) => v.status === 'testing' || v.status === 'planning')?.versionName ??
+        remainingDesc[0]?.versionName ??
+        '';
+      setErrorMsg(null);
+      onOpenChange(false);
+      onDeleted(nextVer);
+      qc.invalidateQueries();
+    },
+    onError: (err) => {
+      setErrorMsg((err as Error).message || '删除版本失败');
+    },
+  });
+
+  if (!version) return null;
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2 text-rose-600 dark:text-rose-400">
+            <AlertTriangle className="size-4" />
+            确认删除迭代版本
+          </DialogTitle>
+          <DialogDescription>
+            即将从项目 <strong className="text-foreground">{projectName || projectKey}</strong>{' '}
+            中永久删除版本{' '}
+            <code className="rounded bg-muted px-1.5 py-0.5 font-mono font-semibold text-foreground">
+              {version.versionName}
+            </code>
+            。
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="space-y-2 rounded-lg border border-rose-500/25 bg-rose-500/[0.04] p-3 text-xs">
+          <div className="font-medium text-foreground">
+            此操作将移除该版本下的：开发任务、决策记录、测试计划、执行 Run 与该版本专属截图/GIF 证据。
+          </div>
+          <div className="text-[11px] text-muted-foreground">
+            • 当前概览：{version.stats?.plannedTotal ?? 0} 条计划用例 · {version.stats?.runCount ?? 0} 次执行记录
+            <br />• 安全说明：仅删除该版本数据，<strong>不会删除项目其他版本、主干用例库定义或磁盘源代码</strong>。
+          </div>
+        </div>
+
+        {errorMsg && (
+          <div className="rounded-md border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
+            {errorMsg}
+          </div>
+        )}
+
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>
+            取消
+          </Button>
+          <Button
+            variant="destructive"
+            onClick={() => deleteMutation.mutate()}
+            disabled={deleteMutation.isPending}
+          >
+            <Trash2 className="size-3.5" />
+            {deleteMutation.isPending ? '删除中...' : `确认删除 ${version.versionName}`}
           </Button>
         </DialogFooter>
       </DialogContent>

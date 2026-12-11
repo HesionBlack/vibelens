@@ -51,6 +51,7 @@ import {
 } from '@/components/ui/dialog';
 import {
   CutVersionDialog,
+  DeleteVersionDialog,
   ManageVersionsDialog,
   VERSION_STATUS_META,
 } from '@/components/biz/VersionDialogs';
@@ -92,6 +93,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     projectKey,
     versionName,
     activeProject,
+    activeVersion,
     setProjectKey,
     setVersionName,
     theme,
@@ -118,6 +120,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const [newVerOpen, setNewVerOpen] = useState(false);
   const [manageVerOpen, setManageVerOpen] = useState(false);
+  const [deleteVerOpen, setDeleteVerOpen] = useState(false);
 
   // SemVer descending groups for crisp human-friendly version selector
   const versionGroups = useMemo(() => {
@@ -374,6 +377,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   )}
                 </Button>
               )}
+              {projectKey && versionName && (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  title={`删除当前版本 ${versionName}`}
+                  className="text-muted-foreground hover:text-rose-600 hover:bg-rose-500/10"
+                  onClick={() => setDeleteVerOpen(true)}
+                >
+                  <Trash2 className="size-3.5" />
+                </Button>
+              )}
             </div>
           </div>
 
@@ -421,6 +435,30 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   disabled={seedDemoMutation.isPending}
                 >
                   {seedDemoMutation.isPending ? '导入中...' : '加载演示数据'}
+                </Button>
+              </div>
+            </div>
+          ) : !isLoading &&
+            projects.length > 0 &&
+            versions.length === 0 &&
+            location.pathname !== '/integrations' &&
+            location.pathname !== '/settings' ? (
+            <div className="mx-auto mt-16 max-w-lg rounded-xl border border-dashed border-border bg-card p-8 text-center shadow-2xs">
+              <div className="mx-auto mb-3 flex size-11 items-center justify-center rounded-xl bg-muted text-foreground">
+                <GitBranch className="size-5" />
+              </div>
+              <h2 className="text-base font-semibold tracking-tight">
+                项目「{activeProject?.name || projectKey}」暂无迭代版本
+              </h2>
+              <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+                点击下方按钮按 <strong>SemVer 2.0.0</strong> 规范创建首个迭代版本（例如孵化期{' '}
+                <code className="rounded bg-muted px-1.5 py-0.5 font-mono">v0.1.0</code> 或正式版{' '}
+                <code className="rounded bg-muted px-1.5 py-0.5 font-mono">v1.0.0</code>）。
+              </p>
+              <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+                <Button size="sm" onClick={() => setNewVerOpen(true)}>
+                  <Layers className="size-3.5" />
+                  创建首个迭代版本
                 </Button>
               </div>
             </div>
@@ -541,6 +579,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         versions={versions}
         activeVersionName={versionName}
         onSelectVersion={setVersionName}
+      />
+
+      {/* Delete Current Version Confirm Dialog */}
+      <DeleteVersionDialog
+        open={deleteVerOpen}
+        onOpenChange={setDeleteVerOpen}
+        projectKey={projectKey}
+        projectName={activeProject?.name}
+        version={activeVersion}
+        versions={versions}
+        onDeleted={setVersionName}
       />
     </div>
   );

@@ -28,6 +28,7 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Switch } from '@/components/ui/switch';
+import { DeleteVersionDialog, ManageVersionsDialog } from '@/components/biz/VersionDialogs';
 import { Separator } from '@/components/ui/separator';
 import {
   Dialog,
@@ -92,8 +93,19 @@ const REVIEW_PRESETS: Array<{
 
 export function SettingsPage() {
   const qc = useQueryClient();
-  const { projects, projectKey, versionName, activeProject, setProjectKey, setVersionName } =
-    useWorkspace();
+  const {
+    projects,
+    versions,
+    projectKey,
+    versionName,
+    activeProject,
+    activeVersion,
+    setProjectKey,
+    setVersionName,
+  } = useWorkspace();
+
+  const [manageVerOpen, setManageVerOpen] = useState(false);
+  const [deleteVerOpen, setDeleteVerOpen] = useState(false);
 
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [deleteConfirmKey, setDeleteConfirmKey] = useState('');
@@ -721,35 +733,90 @@ export function SettingsPage() {
         </CardContent>
       </Card>
 
-      {/* Card 4: Danger Zone — Delete Project */}
+      {/* Card 4: Danger Zone — Delete Version / Project */}
       <Card className="border-rose-500/35">
         <CardHeader>
           <CardTitle className="flex items-center gap-1.5 text-rose-600 dark:text-rose-400">
             <AlertTriangle className="size-4" />
-            危险操作区 · 删除当前项目
+            危险操作区 · 版本与项目删除
           </CardTitle>
           <CardDescription>
-            删除项目 <span className="font-mono font-semibold">{activeProject?.name || projectKey}</span>（
-            <code className="font-mono">{projectKey}</code>）将永久移除其全部迭代版本、任务看板、决策记录、测试用例、执行历史与本地证据文件。
+            支持单独删除项目 <span className="font-mono font-semibold">{activeProject?.name || projectKey}</span>{' '}
+            下的任意迭代版本，或永久删除整个项目。均不会影响磁盘源代码目录。
           </CardDescription>
         </CardHeader>
-        <CardContent className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-xs text-muted-foreground">
-            此操作仅删除 VibeLens 本地数据库与证据副本，不会删除你磁盘上的源代码目录。
-          </p>
-          <Button
-            size="sm"
-            variant="destructive"
-            onClick={() => {
-              setDeleteConfirmKey('');
-              setDeleteDialogOpen(true);
-            }}
-          >
-            <Trash2 className="size-3.5" />
-            删除此项目
-          </Button>
+        <CardContent className="space-y-3">
+          {/* Delete Version Row */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/20 p-3">
+            <div className="space-y-0.5">
+              <div className="text-xs font-semibold">
+                删除或管理迭代版本（当前 {versions.length} 个版本）
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                {versionName
+                  ? `可单独删除当前版本 ${versionName}（不影响其他版本与主干用例库），或打开版本治理列表批量管理。`
+                  : '当前项目暂无可删除版本。'}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              {versions.length > 0 && (
+                <Button size="sm" variant="outline" onClick={() => setManageVerOpen(true)}>
+                  <SlidersHorizontal className="size-3.5" />
+                  管理全部版本
+                </Button>
+              )}
+              {versionName && (
+                <Button size="sm" variant="destructive" onClick={() => setDeleteVerOpen(true)}>
+                  <Trash2 className="size-3.5" />
+                  删除版本 {versionName}
+                </Button>
+              )}
+            </div>
+          </div>
+
+          {/* Delete Project Row */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-500/25 bg-rose-500/[0.03] p-3">
+            <div className="space-y-0.5">
+              <div className="text-xs font-semibold text-rose-700 dark:text-rose-400">
+                永久删除当前项目（{projectKey}）
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                将永久移除该项目下的全部迭代版本、任务看板、决策记录、测试用例、执行历史与本地证据文件。
+              </p>
+            </div>
+            <Button
+              size="sm"
+              variant="destructive"
+              onClick={() => {
+                setDeleteConfirmKey('');
+                setDeleteDialogOpen(true);
+              }}
+            >
+              <Trash2 className="size-3.5" />
+              删除此项目
+            </Button>
+          </div>
         </CardContent>
       </Card>
+
+      <ManageVersionsDialog
+        open={manageVerOpen}
+        onOpenChange={setManageVerOpen}
+        projectKey={projectKey}
+        versions={versions}
+        activeVersionName={versionName}
+        onSelectVersion={setVersionName}
+      />
+
+      <DeleteVersionDialog
+        open={deleteVerOpen}
+        onOpenChange={setDeleteVerOpen}
+        projectKey={projectKey}
+        projectName={activeProject?.name}
+        version={activeVersion}
+        versions={versions}
+        onDeleted={setVersionName}
+      />
 
       <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
         <DialogContent>
