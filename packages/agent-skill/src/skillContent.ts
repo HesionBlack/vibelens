@@ -87,6 +87,9 @@ description: Operate the local TestLens AI testing visualization platform via th
   \`\`\`bash
   testlens note add --version v1.1 --stage coding --title "完成登录与团队邀请主流程联调" --detail "前端表单校验与后端接口已打通，待进入 E2E 验证" --json
   \`\`\`
+- **关键节点 Git Checkpoint 提交铁律（防改崩、可随时回滚）**：
+  - 每完成一个关键节点（① 需求/架构文档定稿；② 单个独立任务/模块完成并通过构建；③ 测试修复变绿通过门禁；④ 版本正式发布前），**必须立即执行小步 \`git commit\`（并按仓库规范及时 \`git push\`）**，将对应 Commit SHA 写入 \`testlens task update --commit <sha>\` 或 \`testlens fix record --commit <sha>\`。
+  - 严禁在未提交当前稳定检查点的情况下跨模块大幅重构。
 
 ## 1. 先决检查（每次会话开始先执行）
 
@@ -266,7 +269,7 @@ export const INTEGRATION_PROMPTS: PromptTemplateItem[] = [
    - 若仍有阻塞当前任务的待拍板决策，先提醒我拍板，严禁盲猜。
 2. 标记编码阶段为进行中，并按 P0 → P1 顺序逐个认领任务：
    - 开始任务：\`testlens task update <taskKey> --version {{versionName}} --status in_progress --json\`
-   - 完成实现并自测构建后：\`testlens task update <taskKey> --version {{versionName}} --status in_review --commit <git-sha> --json\`（或直接标记 done）
+   - 完成实现并自测构建后：**立即创建 Git Checkpoint 提交（\`git commit\`，按需 \`git push\`）**，并将 Commit SHA 回写任务：\`testlens task update <taskKey> --version {{versionName}} --status in_review --commit <git-sha> --json\`（或直接标记 done）
    - 遇到无法推进的外部依赖/需求冲突：标记 \`blocked\` 写明 \`--blocker\` 并创建决策卡。
 3. 每完成一个关键里程碑，写入一条人话进度动态：
    \`testlens note add --version {{versionName}} --stage coding --title "<完成了什么>" --detail "<人类可直观体验的改动>" --json\`
@@ -357,7 +360,7 @@ export const INTEGRATION_PROMPTS: PromptTemplateItem[] = [
 2. 结合已完成任务与关键决策，用清晰的人话整理本版本的交付摘要（新增功能、关键修复、已知限制与体验路径）。
 3. 更新发布阶段摘要并提交人类验收：
    \`testlens lifecycle stage release --version {{versionName}} --status waiting_human --summary "<面向人类的版本更新日志>" --json\`
-4. 告知我可以在可视化平台的「发布与验收中心」（{{serverUrl}}/release）审阅完整交付报告并一键标记为正式发布。`,
+4. 确认当前关键变更均已完成 \`git commit\` 与推送（工作区干净），告知我可以在可视化平台的「发布与验收中心」（{{serverUrl}}/release）审阅完整交付报告并一键标记为正式发布。`,
   },
 ];
 

@@ -34,6 +34,9 @@ description: Operate the local TestLens AI testing visualization platform via th
   ```bash
   testlens note add --version v1.1 --stage coding --title "完成登录与团队邀请主流程联调" --detail "前端表单校验与后端接口已打通，待进入 E2E 验证" --json
   ```
+- **关键节点 Git Checkpoint 提交铁律（防改崩、可随时回滚）**：
+  - 每完成一个关键节点（① 需求/架构文档定稿；② 单个独立任务/模块完成并通过构建；③ 测试修复变绿通过门禁；④ 版本正式发布前），**必须立即执行小步 `git commit`（并按仓库规范及时 `git push`）**，将对应 Commit SHA 写入 `testlens task update --commit <sha>` 或 `testlens fix record --commit <sha>`。
+  - 严禁在未提交当前稳定检查点的情况下跨模块大幅重构。
 
 ## 1. 先决检查（每次会话开始先执行）
 
