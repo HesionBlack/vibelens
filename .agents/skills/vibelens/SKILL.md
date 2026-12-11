@@ -118,16 +118,24 @@ vibelens status --json
      vibelens case review TC-0012 --status ai_approved --score 94 --by ai-reviewer --note "覆盖正向与异常边界，断言可验证" --json
      ```
 
-## 4. 执行测试并上报证据
+## 4. 多环境测试执行、本地触发与上报证据
 
-运行项目原生测试套件生成报告后，立即通过 `ingest` 上报（支持 `playwright` / `vitest` / `junit` / `generic`）：
+运行项目原生测试套件生成报告后，立即通过 `ingest` 按对应环境（`--env local | dev | staging | prod`）上报（支持 `playwright` / `vitest` / `junit` / `generic`），或直接触发已登记的本地执行器：
 
 ```bash
-# 全量回归上报
-vibelens ingest --framework playwright --report ./playwright-report.json --version v1.1 --json
+# 本地全量回归上报（默认 --env local）
+vibelens ingest --framework playwright --report ./playwright-report.json --version v1.1.0 --env local --json
+
+# 预发环境 Staging 验证上报
+vibelens ingest --framework vitest --report ./vitest-report.json --version v1.1.0 --env staging --json
 
 # 修复后局部重跑上报（保留本版本其他用例最新有效状态）
-vibelens ingest --framework vitest --report ./vitest-report.json --version v1.1 --partial --json
+vibelens ingest --framework vitest --report ./vitest-report.json --version v1.1.0 --env local --partial --json
+
+# 查看多环境列表或一键触发已登记的本地执行器
+vibelens env list --json
+vibelens runner list --json
+vibelens runner run vitest-unit --env staging --version v1.1.0 --json
 ```
 
 ## 5. 失败自动修复闭环（核心流程）

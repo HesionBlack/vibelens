@@ -257,6 +257,68 @@ export function migrateDatabase(db: DatabaseSync): void {
       created_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS project_environments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      env_key TEXT NOT NULL,
+      label TEXT NOT NULL,
+      base_url TEXT NOT NULL DEFAULT '',
+      color TEXT NOT NULL DEFAULT 'sky',
+      env_vars_json TEXT NOT NULL DEFAULT '{}',
+      description TEXT NOT NULL DEFAULT '',
+      is_default INTEGER NOT NULL DEFAULT 0,
+      sort_order INTEGER NOT NULL DEFAULT 10,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(project_id, env_key)
+    );
+
+    CREATE TABLE IF NOT EXISTS test_runner_profiles (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      runner_key TEXT NOT NULL,
+      name TEXT NOT NULL,
+      command TEXT NOT NULL,
+      rerun_command TEXT NOT NULL DEFAULT '',
+      cwd TEXT NOT NULL DEFAULT '',
+      framework TEXT NOT NULL DEFAULT 'auto',
+      report_path TEXT NOT NULL DEFAULT '',
+      default_env TEXT NOT NULL DEFAULT 'local',
+      default_run_type TEXT NOT NULL DEFAULT 'full',
+      timeout_sec INTEGER NOT NULL DEFAULT 300,
+      schedule_enabled INTEGER NOT NULL DEFAULT 0,
+      schedule_spec TEXT NOT NULL DEFAULT '',
+      last_triggered_at TEXT,
+      next_run_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(project_id, runner_key)
+    );
+
+    CREATE TABLE IF NOT EXISTS runner_executions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      release_version_id INTEGER REFERENCES release_versions(id) ON DELETE SET NULL,
+      version_name TEXT NOT NULL DEFAULT '',
+      runner_id INTEGER REFERENCES test_runner_profiles(id) ON DELETE SET NULL,
+      runner_key TEXT NOT NULL DEFAULT '',
+      runner_name TEXT NOT NULL DEFAULT '',
+      environment TEXT NOT NULL DEFAULT 'local',
+      run_type TEXT NOT NULL DEFAULT 'full',
+      trigger_source TEXT NOT NULL DEFAULT 'ui',
+      command TEXT NOT NULL,
+      cwd TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'running',
+      exit_code INTEGER,
+      ingested_run_id INTEGER REFERENCES test_runs(id) ON DELETE SET NULL,
+      ingested_count INTEGER NOT NULL DEFAULT 0,
+      log_text TEXT NOT NULL DEFAULT '',
+      error_message TEXT NOT NULL DEFAULT '',
+      started_at TEXT NOT NULL,
+      finished_at TEXT,
+      duration_ms INTEGER NOT NULL DEFAULT 0
+    );
+
     CREATE INDEX IF NOT EXISTS idx_cases_project ON test_cases(project_id);
     CREATE INDEX IF NOT EXISTS idx_case_versions_case ON test_case_versions(case_id);
     CREATE INDEX IF NOT EXISTS idx_plans_version ON version_case_plans(release_version_id);
@@ -270,6 +332,9 @@ export function migrateDatabase(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_decisions_ver ON project_decisions(release_version_id);
     CREATE INDEX IF NOT EXISTS idx_events_ver ON lifecycle_events(release_version_id);
     CREATE INDEX IF NOT EXISTS idx_step_evidences_entity ON lifecycle_step_evidences(release_version_id, entity_type, entity_key);
+    CREATE INDEX IF NOT EXISTS idx_envs_project ON project_environments(project_id);
+    CREATE INDEX IF NOT EXISTS idx_runners_project ON test_runner_profiles(project_id);
+    CREATE INDEX IF NOT EXISTS idx_runner_execs_project ON runner_executions(project_id, started_at DESC);
   `);
 
   // Idempotent column migrations for existing local SQLite databases
@@ -295,5 +360,11 @@ export function migrateDatabase(db: DatabaseSync): void {
   }
   if (!colNames.has('requirement_ref')) {
     db.exec("ALTER TABLE test_cases ADD COLUMN requirement_ref TEXT NOT NULL DEFAULT ''");
+  }
+
+  const runCols = db.prepare('PRAGMA table_info(test_runs)').all() as Array<{ name: string }>;
+  const runColNames = new Set(runCols.map((c) => String(c.name)));
+  if (!runColNames.has('environment')) {
+    db.exec("ALTER TABLE test_runs ADD COLUMN environment TEXT NOT NULL DEFAULT 'local'");
   }
 }

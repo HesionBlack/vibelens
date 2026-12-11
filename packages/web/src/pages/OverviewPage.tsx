@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import type * as echarts from 'echarts';
@@ -9,6 +9,8 @@ import {
   CheckCircle2,
   Clock,
   GitCommitHorizontal,
+  Globe2,
+  Play,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -16,19 +18,21 @@ import {
 } from 'lucide-react';
 import { useWorkspace } from '@/context/WorkspaceContext';
 import { api } from '@/lib/api';
-import { formatDateTime, formatDuration } from '@/lib/utils';
+import { cn, formatDateTime, formatDuration } from '@/lib/utils';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { EChartBox } from '@/components/biz/EChartBox';
 import { TriageBadge } from '@/components/biz/StatusBadge';
+import { EnvBadge } from '@/components/biz/EnvBadge';
 
 export function OverviewPage() {
   const { projectKey, versionName } = useWorkspace();
+  const [envFilter, setEnvFilter] = useState<string>('all');
 
   const { data, isLoading } = useQuery({
-    queryKey: ['dashboard', projectKey, versionName],
-    queryFn: () => api.getDashboard(projectKey, versionName),
+    queryKey: ['dashboard', projectKey, versionName, envFilter],
+    queryFn: () => api.getDashboard(projectKey, versionName, envFilter),
     enabled: Boolean(projectKey && versionName),
   });
 
@@ -149,7 +153,13 @@ export function OverviewPage() {
             基于该版本内各用例「最新有效执行结果（含 Partial Run 增量合并）」实时计算质量置信度。
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" size="sm" asChild>
+            <Link to="/runs?tab=runners">
+              <Play className="size-3.5" />
+              触发本地测试
+            </Link>
+          </Button>
           <Button variant="outline" size="sm" asChild>
             <Link to="/matrix">查看多版本演进矩阵</Link>
           </Button>
@@ -161,6 +171,70 @@ export function OverviewPage() {
           </Button>
         </div>
       </div>
+
+      {/* Multi-Environment Health Comparison Strip */}
+      {data.environmentHealth && data.environmentHealth.length > 0 && (
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+              <Globe2 className="size-3.5" />
+              <span>多环境质量分布（点击卡片按环境筛选下方指标）</span>
+            </div>
+            {envFilter !== 'all' && (
+              <button
+                type="button"
+                onClick={() => setEnvFilter('all')}
+                className="text-[11px] font-medium text-primary hover:underline cursor-pointer"
+              >
+                重置为全部环境合并视图
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4">
+            {data.environmentHealth.map((eh) => {
+              const selected = envFilter === eh.envKey;
+              return (
+                <button
+                  key={eh.envKey}
+                  type="button"
+                  onClick={() => setEnvFilter(selected ? 'all' : eh.envKey)}
+                  className={cn(
+                    'rounded-lg border p-3 text-left transition-all cursor-pointer',
+                    selected
+                      ? 'border-primary bg-primary/[0.06] ring-1 ring-primary/30'
+                      : 'border-border bg-card hover:border-primary/40',
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <EnvBadge envKey={eh.envKey} color={eh.color} />
+                    <span
+                      className={cn(
+                        'font-mono text-sm font-bold tabular-nums',
+                        eh.runCount === 0
+                          ? 'text-muted-foreground'
+                          : eh.failed > 0
+                            ? 'text-rose-600 dark:text-rose-400'
+                            : 'text-emerald-600 dark:text-emerald-400',
+                      )}
+                    >
+                      {eh.runCount > 0 ? `${eh.passRate}%` : '--'}
+                    </span>
+                  </div>
+                  <div className="mt-1.5 text-[11px] font-medium truncate">{eh.label}</div>
+                  <div className="mt-0.5 flex items-center justify-between font-mono text-[10px] text-muted-foreground">
+                    <span>
+                      {eh.runCount > 0
+                        ? `${eh.passed} 通过 / ${eh.failed} 失败`
+                        : '尚未在此环境执行'}
+                    </span>
+                    <span>{eh.runCount} Run</span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Release Quality Gate Banner */}
       <Card

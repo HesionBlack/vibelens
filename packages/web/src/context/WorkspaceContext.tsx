@@ -55,6 +55,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       'run:ingested',
       'triage:updated',
       'fix:recorded',
+      'environment:changed',
+      'runner:updated',
     ];
     for (const ev of events) {
       es.addEventListener(ev, refreshAll);

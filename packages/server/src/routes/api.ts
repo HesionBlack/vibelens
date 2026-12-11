@@ -16,12 +16,15 @@ import {
   ResolveDecisionInputSchema,
   ReviewCaseInputSchema,
   ScopeRoleSchema,
+  TriggerRunnerInputSchema,
   TriageUpdateInputSchema,
   UpdateDevTaskInputSchema,
   UpdateLifecycleStageInputSchema,
   UpdateVersionInputSchema,
   UpsertDevTaskInputSchema,
+  UpsertEnvironmentInputSchema,
   UpsertFeatureInputSchema,
+  UpsertRunnerProfileInputSchema,
   UpsertTestCaseInputSchema,
   VersionStatusSchema,
 } from '@vibelens/shared';
@@ -35,6 +38,7 @@ import {
 } from '@vibelens/agent-skill';
 import type { PlatformService } from '../services/platformService.js';
 import type { LifecycleService } from '../services/lifecycleService.js';
+import type { RunnerService } from '../services/runnerService.js';
 import type { SseBus } from '../events/sseBus.js';
 import type { ServerConfig } from '../config.js';
 import { seedDemoProject } from '../seed/seedDemo.js';
@@ -43,6 +47,7 @@ export function registerApiRoutes(
   app: FastifyInstance,
   service: PlatformService,
   lifecycle: LifecycleService,
+  runner: RunnerService,
   sse: SseBus,
   config: ServerConfig,
 ): void {
@@ -357,8 +362,8 @@ export function registerApiRoutes(
 
   app.get('/api/v1/projects/:projectKey/runs', async (req) => {
     const { projectKey } = req.params as { projectKey: string };
-    const q = req.query as { versionName?: string };
-    return { items: service.listRuns(projectKey, q.versionName) };
+    const q = req.query as { versionName?: string; environment?: string };
+    return { items: service.listRuns(projectKey, q.versionName, q.environment) };
   });
 
   app.get('/api/v1/runs/:runId', async (req) => {
@@ -386,7 +391,7 @@ export function registerApiRoutes(
   // ==================== DASHBOARD & MATRIX ====================
   app.get('/api/v1/projects/:projectKey/dashboard', async (req) => {
     const { projectKey } = req.params as { projectKey: string };
-    const q = req.query as { versionName?: string };
+    const q = req.query as { versionName?: string; environment?: string };
     let versionName = q.versionName;
     if (!versionName) {
       const versions = service.listVersions(projectKey, false);
@@ -395,7 +400,7 @@ export function registerApiRoutes(
       }
       versionName = versions[versions.length - 1].versionName;
     }
-    return service.getDashboard(projectKey, versionName);
+    return service.getDashboard(projectKey, versionName, q.environment);
   });
 
   app.get('/api/v1/projects/:projectKey/matrix', async (req) => {
@@ -413,11 +418,11 @@ export function registerApiRoutes(
   // ==================== AI TRIAGE, FIX PACKET & FIX LOOP ====================
   app.get('/api/v1/projects/:projectKey/triage', async (req) => {
     const { projectKey } = req.params as { projectKey: string };
-    const q = req.query as { versionName: string };
+    const q = req.query as { versionName: string; environment?: string };
     if (!q.versionName) {
       throw Object.assign(new Error('versionName is required'), { statusCode: 400 });
     }
-    return { items: service.listFailureClusters(projectKey, q.versionName) };
+    return { items: service.listFailureClusters(projectKey, q.versionName, q.environment) };
   });
 
   app.patch('/api/v1/results/:resultId/triage', async (req) => {
@@ -657,5 +662,79 @@ export function registerApiRoutes(
       methodologyPolicy,
       prompts,
     };
+  });
+
+  // ==================== MULTI-ENVIRONMENT & LOCAL RUNNER / SCHEDULER ====================
+  app.get('/api/v1/projects/:projectKey/environments', async (req) => {
+    const { projectKey } = req.params as { projectKey: string };
+    return { items: service.listEnvironments(projectKey) };
+  });
+
+  app.post('/api/v1/projects/:projectKey/environments', async (req, reply) => {
+    const { projectKey } = req.params as { projectKey: string };
+    const input = UpsertEnvironmentInputSchema.parse(req.body);
+    return reply.code(201).send(service.upsertEnvironment(projectKey, input));
+  });
+
+  app.delete('/api/v1/projects/:projectKey/environments/:envKey', async (req) => {
+    const { projectKey, envKey } = req.params as { projectKey: string; envKey: string };
+    service.deleteEnvironment(projectKey, envKey);
+    return { ok: true, deletedEnvKey: envKey };
+  });
+
+  app.get('/api/v1/projects/:projectKey/environments/health', async (req) => {
+    const { projectKey } = req.params as { projectKey: string };
+    const q = req.query as { versionName?: string };
+    let versionName = q.versionName;
+    if (!versionName) {
+      const versions = service.listVersions(projectKey, false);
+      if (versions.length === 0) return { items: [] };
+      versionName = versions[versions.length - 1].versionName;
+    }
+    return { items: service.getEnvironmentHealth(projectKey, versionName) };
+  });
+
+  app.get('/api/v1/projects/:projectKey/runners', async (req) => {
+    const { projectKey } = req.params as { projectKey: string };
+    return { items: runner.listRunners(projectKey) };
+  });
+
+  app.get('/api/v1/projects/:projectKey/runners/detect', async (req) => {
+    const { projectKey } = req.params as { projectKey: string };
+    return runner.detectProjectRunners(projectKey);
+  });
+
+  app.post('/api/v1/projects/:projectKey/runners', async (req, reply) => {
+    const { projectKey } = req.params as { projectKey: string };
+    const input = UpsertRunnerProfileInputSchema.parse(req.body);
+    return reply.code(201).send(runner.upsertRunner(projectKey, input));
+  });
+
+  app.delete('/api/v1/projects/:projectKey/runners/:runnerKey', async (req) => {
+    const { projectKey, runnerKey } = req.params as { projectKey: string; runnerKey: string };
+    runner.deleteRunner(projectKey, runnerKey);
+    return { ok: true, deletedRunnerKey: runnerKey };
+  });
+
+  app.post('/api/v1/projects/:projectKey/runners/trigger', async (req, reply) => {
+    const { projectKey } = req.params as { projectKey: string };
+    const input = TriggerRunnerInputSchema.parse(req.body);
+    return reply.code(202).send(runner.triggerRunner(projectKey, input));
+  });
+
+  app.get('/api/v1/projects/:projectKey/runner-executions', async (req) => {
+    const { projectKey } = req.params as { projectKey: string };
+    const q = req.query as { limit?: string };
+    return { items: runner.listExecutions(projectKey, Number(q.limit || 30)) };
+  });
+
+  app.get('/api/v1/runner-executions/:executionId', async (req) => {
+    const { executionId } = req.params as { executionId: string };
+    return runner.getExecution(Number(executionId));
+  });
+
+  app.post('/api/v1/runner-executions/:executionId/cancel', async (req) => {
+    const { executionId } = req.params as { executionId: string };
+    return runner.cancelExecution(Number(executionId));
   });
 }

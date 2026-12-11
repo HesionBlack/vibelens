@@ -1,13 +1,16 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Activity,
   ArrowLeftRight,
   Clock,
   Eye,
   GitCommitHorizontal,
+  Globe2,
   Image as ImageIcon,
+  Play,
+  Terminal,
 } from 'lucide-react';
 import { useWorkspace } from '@/context/WorkspaceContext';
 import { api } from '@/lib/api';
@@ -25,11 +28,22 @@ import {
 } from '@/components/ui/select';
 import { PriorityBadge, ResultStatusBadge, TriageBadge } from '@/components/biz/StatusBadge';
 import { EvidenceDrawer } from '@/components/biz/EvidenceDrawer';
+import { EnvBadge } from '@/components/biz/EnvBadge';
+import {
+  LiveExecutionTerminal,
+  RunnerProfilesManager,
+} from '@/components/biz/RunnerControlPanel';
 
 export function RunsPage() {
+  const qc = useQueryClient();
   const { projectKey, versionName } = useWorkspace();
   const [searchParams, setSearchParams] = useSearchParams();
 
+  const [activeTab, setActiveTab] = useState<'runs' | 'runners' | 'diff'>(() => {
+    const t = searchParams.get('tab');
+    return t === 'runners' || t === 'diff' ? t : 'runs';
+  });
+  const [envFilter, setEnvFilter] = useState<string>(() => searchParams.get('env') || 'all');
   const [selectedRunId, setSelectedRunId] = useState<number | null>(() => {
     const p = Number(searchParams.get('runId'));
     return p || null;
@@ -39,17 +53,59 @@ export function RunsPage() {
   const [diffRunA, setDiffRunA] = useState<string>('');
   const [diffRunB, setDiffRunB] = useState<string>('');
 
-  const { data: runs = [], isLoading } = useQuery({
-    queryKey: ['runs', projectKey, versionName],
-    queryFn: () => api.listRuns(projectKey, versionName || undefined),
+  // Quick trigger state
+  const [quickRunnerKey, setQuickRunnerKey] = useState<string>('');
+  const [quickEnvKey, setQuickEnvKey] = useState<string>('local');
+  const [activeExecutionId, setActiveExecutionId] = useState<number | null>(() => {
+    const ex = Number(searchParams.get('execId'));
+    return ex || null;
+  });
+
+  const { data: environments = [] } = useQuery({
+    queryKey: ['environments', projectKey],
+    queryFn: () => api.listEnvironments(projectKey),
     enabled: Boolean(projectKey),
   });
+
+  const { data: envHealth = [] } = useQuery({
+    queryKey: ['env-health', projectKey, versionName],
+    queryFn: () => api.getEnvironmentHealth(projectKey, versionName || undefined),
+    enabled: Boolean(projectKey && versionName),
+  });
+
+  const { data: runners = [] } = useQuery({
+    queryKey: ['runners', projectKey],
+    queryFn: () => api.listRunners(projectKey),
+    enabled: Boolean(projectKey),
+  });
+
+  const { data: executions = [] } = useQuery({
+    queryKey: ['runner-executions', projectKey],
+    queryFn: () => api.listRunnerExecutions(projectKey, 25),
+    enabled: Boolean(projectKey),
+  });
+
+  const { data: runs = [], isLoading } = useQuery({
+    queryKey: ['runs', projectKey, versionName, envFilter],
+    queryFn: () => api.listRuns(projectKey, versionName || undefined, envFilter),
+    enabled: Boolean(projectKey),
+  });
+
+  useEffect(() => {
+    if (runners.length > 0 && (!quickRunnerKey || !runners.some((r) => r.runnerKey === quickRunnerKey))) {
+      setQuickRunnerKey(runners[0].runnerKey);
+      setQuickEnvKey(runners[0].defaultEnv || 'local');
+    }
+  }, [runners, quickRunnerKey]);
 
   useEffect(() => {
     if (runs.length > 0 && (!selectedRunId || !runs.some((r) => r.id === selectedRunId))) {
       setSelectedRunId(runs[0].id);
     }
-    if (runs.length >= 2 && !diffRunA && !diffRunB) {
+    if (runs.length === 0) {
+      setSelectedRunId(null);
+    }
+    if (runs.length >= 2 && (!diffRunA || !diffRunB)) {
       setDiffRunA(String(runs[1].id));
       setDiffRunB(String(runs[0].id));
     }
@@ -67,24 +123,165 @@ export function RunsPage() {
     enabled: Boolean(diffRunA && diffRunB && diffRunA !== diffRunB),
   });
 
+  const quickTriggerMutation = useMutation({
+    mutationFn: () =>
+      api.triggerRunner(projectKey, {
+        runnerKey: quickRunnerKey,
+        versionName: versionName || undefined,
+        environment: quickEnvKey,
+        triggerSource: 'ui',
+      }),
+    onSuccess: (exec) => {
+      setActiveExecutionId(exec.id);
+      qc.invalidateQueries({ queryKey: ['runner-executions', projectKey] });
+    },
+  });
+
   const filteredResults = (runDetail?.results ?? []).filter((r) =>
     statusFilter === 'all' ? true : r.status === statusFilter,
   );
 
+  const scheduledCount = runners.filter((r) => r.scheduleEnabled).length;
+
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="text-lg font-semibold tracking-tight">测试执行记录与证据链</h1>
-        <p className="text-xs text-muted-foreground">
-          查看版本 <span className="font-mono font-semibold">{versionName}</span> 下的每一轮测试执行、截图/日志证据与两次 Run 增量 Diff。
-        </p>
+      {/* Header + Quick Local Trigger Bar */}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-lg font-semibold tracking-tight">测试执行调度、多环境与证据链</h1>
+          <p className="text-xs text-muted-foreground">
+            在页面一键触发本地测试或定时回归，按多环境追踪版本{' '}
+            <span className="font-mono font-semibold">{versionName}</span> 的每一轮执行结果与富媒体证据。
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card px-2.5 py-1.5">
+          {runners.length > 0 ? (
+            <>
+              <Select
+                value={quickRunnerKey}
+                onValueChange={(k) => {
+                  setQuickRunnerKey(k);
+                  const found = runners.find((r) => r.runnerKey === k);
+                  if (found) setQuickEnvKey(found.defaultEnv || 'local');
+                }}
+              >
+                <SelectTrigger className="h-7 w-44 text-xs">
+                  <SelectValue placeholder="选择本地执行器" />
+                </SelectTrigger>
+                <SelectContent>
+                  {runners.map((r) => (
+                    <SelectItem key={r.runnerKey} value={r.runnerKey}>
+                      {r.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Select value={quickEnvKey} onValueChange={setQuickEnvKey}>
+                <SelectTrigger className="h-7 w-32 text-xs font-mono">
+                  <SelectValue placeholder="环境" />
+                </SelectTrigger>
+                <SelectContent>
+                  {environments.map((env) => (
+                    <SelectItem key={env.envKey} value={env.envKey}>
+                      {env.envKey}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Button
+                size="sm"
+                className="h-7 text-xs"
+                disabled={!quickRunnerKey || quickTriggerMutation.isPending}
+                onClick={() => quickTriggerMutation.mutate()}
+              >
+                <Play className="size-3" />
+                一键触发执行
+              </Button>
+            </>
+          ) : (
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 text-xs"
+              onClick={() => setActiveTab('runners')}
+            >
+              <Terminal className="size-3.5" />
+              配置本地执行器（开启一键触发）
+            </Button>
+          )}
+        </div>
       </div>
 
-      <Tabs defaultValue="runs">
+      {/* Multi-Environment Filter & Health Strip */}
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground mr-1">
+          <Globe2 className="size-3.5" />
+          执行环境：
+        </span>
+        <button
+          type="button"
+          onClick={() => setEnvFilter('all')}
+          className={cn(
+            'rounded-md border px-2.5 py-1 text-xs transition-colors cursor-pointer',
+            envFilter === 'all'
+              ? 'border-primary bg-primary text-primary-foreground font-medium'
+              : 'border-border bg-card text-muted-foreground hover:text-foreground',
+          )}
+        >
+          全部环境
+        </button>
+        {envHealth.map((eh) => {
+          const active = envFilter === eh.envKey;
+          return (
+            <button
+              key={eh.envKey}
+              type="button"
+              onClick={() => setEnvFilter(eh.envKey)}
+              className={cn(
+                'inline-flex items-center gap-2 rounded-md border px-2.5 py-1 text-xs transition-colors cursor-pointer',
+                active
+                  ? 'border-primary bg-primary/[0.08] text-foreground ring-1 ring-primary/30'
+                  : 'border-border bg-card text-muted-foreground hover:border-primary/40 hover:text-foreground',
+              )}
+            >
+              <EnvBadge envKey={eh.envKey} color={eh.color} />
+              <span className="font-mono text-[11px] tabular-nums">
+                {eh.runCount > 0 ? `${eh.passRate}% (${eh.runCount} Run)` : '未执行'}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Live Execution Terminal when active */}
+      {activeExecutionId !== null && (
+        <LiveExecutionTerminal
+          executionId={activeExecutionId}
+          environments={environments}
+          onClose={() => setActiveExecutionId(null)}
+          onOpenRun={(runId) => {
+            setEnvFilter('all');
+            setSelectedRunId(runId);
+            setActiveTab('runs');
+            setSearchParams({ runId: String(runId) });
+          }}
+        />
+      )}
+
+      <Tabs
+        value={activeTab}
+        onValueChange={(v) => setActiveTab(v as 'runs' | 'runners' | 'diff')}
+      >
         <TabsList>
           <TabsTrigger value="runs">
             <Activity className="size-3.5" />
             单次执行与证据链 ({runs.length})
+          </TabsTrigger>
+          <TabsTrigger value="runners">
+            <Terminal className="size-3.5" />
+            本地执行器与定时回归 ({runners.length}
+            {scheduledCount > 0 ? ` · ${scheduledCount} 定时` : ''})
           </TabsTrigger>
           <TabsTrigger value="diff">
             <ArrowLeftRight className="size-3.5" />
@@ -98,14 +295,36 @@ export function RunsPage() {
             <Card className="lg:col-span-4">
               <CardHeader>
                 <CardTitle>执行轮次（Rounds）</CardTitle>
-                <CardDescription>最新执行排在最前，实时监听 SSE 上报</CardDescription>
+                <CardDescription>
+                  {envFilter === 'all'
+                    ? '最新执行排在最前，实时监听 SSE 上报'
+                    : `当前仅展示环境 ${envFilter} 下的执行记录`}
+                </CardDescription>
               </CardHeader>
               <CardContent className="space-y-2">
                 {isLoading ? (
                   <div className="py-8 text-center text-xs text-muted-foreground">加载中...</div>
                 ) : runs.length === 0 ? (
-                  <div className="rounded-lg border border-dashed border-border py-8 text-center text-xs text-muted-foreground">
-                    该版本暂无执行记录
+                  <div className="rounded-lg border border-dashed border-border py-8 text-center space-y-2 text-xs text-muted-foreground">
+                    <div>
+                      {envFilter === 'all'
+                        ? '该版本暂无执行记录'
+                        : `环境「${envFilter}」下暂无执行记录`}
+                    </div>
+                    {runners.length > 0 && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 text-[11px]"
+                        onClick={() => {
+                          setQuickEnvKey(envFilter === 'all' ? 'local' : envFilter);
+                          quickTriggerMutation.mutate();
+                        }}
+                      >
+                        <Play className="size-3" />
+                        立即在 {envFilter === 'all' ? quickEnvKey : envFilter} 执行一次
+                      </Button>
+                    )}
                   </div>
                 ) : (
                   runs.map((run) => (
@@ -124,8 +343,9 @@ export function RunsPage() {
                       )}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <span className="text-xs font-semibold">Round #{run.roundNo}</span>
+                          <EnvBadge envKey={run.environment} environments={environments} />
                           <Badge variant={run.runType === 'partial' ? 'info' : 'outline'}>
                             {run.runType === 'partial' ? 'Partial' : 'Full'}
                           </Badge>
@@ -169,10 +389,18 @@ export function RunsPage() {
             <Card className="lg:col-span-8">
               <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
                 <div>
-                  <CardTitle>
-                    {runDetail
-                      ? `${runDetail.run.versionName} · Round #${runDetail.run.roundNo} 结果明细`
-                      : '请选择左侧执行批次'}
+                  <CardTitle className="flex flex-wrap items-center gap-2">
+                    <span>
+                      {runDetail
+                        ? `${runDetail.run.versionName} · Round #${runDetail.run.roundNo} 结果明细`
+                        : '请选择左侧执行批次'}
+                    </span>
+                    {runDetail && (
+                      <EnvBadge
+                        envKey={runDetail.run.environment}
+                        environments={environments}
+                      />
+                    )}
                   </CardTitle>
                   {runDetail && (
                     <CardDescription className="font-mono text-[11px]">
@@ -240,35 +468,55 @@ export function RunsPage() {
           </div>
         </TabsContent>
 
+        <TabsContent value="runners">
+          <RunnerProfilesManager
+            projectKey={projectKey}
+            versionName={versionName}
+            environments={environments}
+            runners={runners}
+            executions={executions}
+            onTriggered={(exec) => setActiveExecutionId(exec.id)}
+            onSelectExecution={(id) => setActiveExecutionId(id)}
+            onOpenRun={(runId) => {
+              setEnvFilter('all');
+              setSelectedRunId(runId);
+              setActiveTab('runs');
+              setSearchParams({ runId: String(runId) });
+            }}
+          />
+        </TabsContent>
+
         <TabsContent value="diff">
           <Card>
             <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <CardTitle>Run Diff 增量对比</CardTitle>
-                <CardDescription>对比任意两次执行（例如修复前 Round #1 vs 修复后 Round #2）</CardDescription>
+                <CardDescription>
+                  支持对比同一版本内任意两次执行（包括跨环境对比，例如 Local vs Staging）
+                </CardDescription>
               </div>
               <div className="flex items-center gap-2">
                 <Select value={diffRunA} onValueChange={setDiffRunA}>
-                  <SelectTrigger className="w-44 font-mono">
+                  <SelectTrigger className="w-52 font-mono">
                     <SelectValue placeholder="基线 Run A" />
                   </SelectTrigger>
                   <SelectContent>
                     {runs.map((r) => (
                       <SelectItem key={r.id} value={String(r.id)}>
-                        Round #{r.roundNo} ({r.runType})
+                        Round #{r.roundNo} [{r.environment}] ({r.runType})
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
                 <span className="text-xs text-muted-foreground">→</span>
                 <Select value={diffRunB} onValueChange={setDiffRunB}>
-                  <SelectTrigger className="w-44 font-mono">
+                  <SelectTrigger className="w-52 font-mono">
                     <SelectValue placeholder="目标 Run B" />
                   </SelectTrigger>
                   <SelectContent>
                     {runs.map((r) => (
                       <SelectItem key={r.id} value={String(r.id)}>
-                        Round #{r.roundNo} ({r.runType})
+                        Round #{r.roundNo} [{r.environment}] ({r.runType})
                       </SelectItem>
                     ))}
                   </SelectContent>

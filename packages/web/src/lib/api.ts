@@ -7,8 +7,10 @@ import type {
   CreateStepEvidenceInput,
   CreateVersionInput,
   DecisionDetailDTO,
+  DetectedRunnerSuggestionDTO,
   DevTaskDTO,
   DiffEntryDTO,
+  EnvironmentHealthDTO,
   FailureClusterDTO,
   FeatureDTO,
   FeatureVersionMatrixDTO,
@@ -23,6 +25,7 @@ import type {
   MethodologyPolicy,
   ProjectDecisionDTO,
   ProjectDTO,
+  ProjectEnvironmentDTO,
   PrereleaseTag,
   QualityGateResultDTO,
   QualityGateRules,
@@ -30,6 +33,7 @@ import type {
   ReleaseVersionDTO,
   ResolveDecisionInput,
   ReviewCaseInput,
+  RunnerExecutionDTO,
   ScopeRole,
   SemverSuggestion,
   TaskDetailDTO,
@@ -37,12 +41,16 @@ import type {
   TestCaseVersionDTO,
   TestResultDTO,
   TestRunDTO,
+  TestRunnerProfileDTO,
+  TriggerRunnerInput,
   TriageUpdateInput,
   UpdateDevTaskInput,
   UpdateLifecycleStageInput,
   UpdateVersionInput,
   UpsertDevTaskInput,
+  UpsertEnvironmentInput,
   UpsertFeatureInput,
+  UpsertRunnerProfileInput,
   UpsertTestCaseInput,
   VersionEffectiveStats,
   VersionHealthIssue,
@@ -78,14 +86,17 @@ export interface DashboardResponse {
   empty?: boolean;
   project: ProjectDTO;
   versionName: string;
+  environment?: string;
   versionStatus: VersionStatus;
   stats: VersionEffectiveStats;
   gate: QualityGateResultDTO;
+  environmentHealth?: EnvironmentHealthDTO[];
   recentRuns: TestRunDTO[];
   trendRuns: Array<{
     runId: number;
     label: string;
     versionName: string;
+    environment?: string;
     passRate: number;
     passed: number;
     failed: number;
@@ -304,10 +315,15 @@ export const api = {
       { method: 'PATCH', body: JSON.stringify({ scopeRole }) },
     ),
 
-  listRuns: (projectKey: string, versionName?: string) =>
-    request<{ items: TestRunDTO[] }>(
-      `/api/v1/projects/${projectKey}/runs${versionName ? `?versionName=${encodeURIComponent(versionName)}` : ''}`,
-    ).then((r) => r.items),
+  listRuns: (projectKey: string, versionName?: string, environment?: string) => {
+    const sp = new URLSearchParams();
+    if (versionName) sp.set('versionName', versionName);
+    if (environment && environment !== 'all') sp.set('environment', environment);
+    const qs = sp.toString();
+    return request<{ items: TestRunDTO[] }>(
+      `/api/v1/projects/${projectKey}/runs${qs ? `?${qs}` : ''}`,
+    ).then((r) => r.items);
+  },
   getRunDetail: (runId: number) =>
     request<{ run: TestRunDTO; results: TestResultDTO[] }>(`/api/v1/runs/${runId}`),
   getRunDiff: (runA: number, runB: number) =>
@@ -319,19 +335,27 @@ export const api = {
     }>(`/api/v1/runs-diff?runA=${runA}&runB=${runB}`),
   getResultDetail: (resultId: number) => request<TestResultDTO>(`/api/v1/results/${resultId}`),
 
-  getDashboard: (projectKey: string, versionName?: string) =>
-    request<DashboardResponse>(
-      `/api/v1/projects/${projectKey}/dashboard${versionName ? `?versionName=${encodeURIComponent(versionName)}` : ''}`,
-    ),
+  getDashboard: (projectKey: string, versionName?: string, environment?: string) => {
+    const sp = new URLSearchParams();
+    if (versionName) sp.set('versionName', versionName);
+    if (environment && environment !== 'all') sp.set('environment', environment);
+    const qs = sp.toString();
+    return request<DashboardResponse>(
+      `/api/v1/projects/${projectKey}/dashboard${qs ? `?${qs}` : ''}`,
+    );
+  },
   getMatrix: (projectKey: string, versions?: string[]) =>
     request<FeatureVersionMatrixDTO>(
       `/api/v1/projects/${projectKey}/matrix${versions && versions.length ? `?versions=${encodeURIComponent(versions.join(','))}` : ''}`,
     ),
 
-  listFailureClusters: (projectKey: string, versionName: string) =>
-    request<{ items: FailureClusterDTO[] }>(
-      `/api/v1/projects/${projectKey}/triage?versionName=${encodeURIComponent(versionName)}`,
-    ).then((r) => r.items),
+  listFailureClusters: (projectKey: string, versionName: string, environment?: string) => {
+    const sp = new URLSearchParams({ versionName });
+    if (environment && environment !== 'all') sp.set('environment', environment);
+    return request<{ items: FailureClusterDTO[] }>(
+      `/api/v1/projects/${projectKey}/triage?${sp.toString()}`,
+    ).then((r) => r.items);
+  },
   updateResultTriage: (resultId: number, input: TriageUpdateInput & { cascadeSignature?: boolean }) =>
     request<TestResultDTO>(`/api/v1/results/${resultId}/triage`, {
       method: 'PATCH',
@@ -475,4 +499,57 @@ export const api = {
     request<ReleaseReportDTO>(
       `/api/v1/projects/${projectKey}/release-report${versionName ? `?versionName=${encodeURIComponent(versionName)}` : ''}`,
     ),
+
+  // ==================== MULTI-ENVIRONMENT & LOCAL RUNNER / SCHEDULER ====================
+  listEnvironments: (projectKey: string) =>
+    request<{ items: ProjectEnvironmentDTO[] }>(
+      `/api/v1/projects/${projectKey}/environments`,
+    ).then((r) => r.items),
+  upsertEnvironment: (projectKey: string, input: UpsertEnvironmentInput) =>
+    request<ProjectEnvironmentDTO>(`/api/v1/projects/${projectKey}/environments`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  deleteEnvironment: (projectKey: string, envKey: string) =>
+    request<{ ok: boolean }>(`/api/v1/projects/${projectKey}/environments/${encodeURIComponent(envKey)}`, {
+      method: 'DELETE',
+    }),
+  getEnvironmentHealth: (projectKey: string, versionName?: string) =>
+    request<{ items: EnvironmentHealthDTO[] }>(
+      `/api/v1/projects/${projectKey}/environments/health${versionName ? `?versionName=${encodeURIComponent(versionName)}` : ''}`,
+    ).then((r) => r.items),
+
+  listRunners: (projectKey: string) =>
+    request<{ items: TestRunnerProfileDTO[] }>(`/api/v1/projects/${projectKey}/runners`).then(
+      (r) => r.items,
+    ),
+  detectRunners: (projectKey: string) =>
+    request<{ repoPath: string; exists: boolean; suggestions: DetectedRunnerSuggestionDTO[] }>(
+      `/api/v1/projects/${projectKey}/runners/detect`,
+    ),
+  upsertRunner: (projectKey: string, input: UpsertRunnerProfileInput) =>
+    request<TestRunnerProfileDTO>(`/api/v1/projects/${projectKey}/runners`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  deleteRunner: (projectKey: string, runnerKey: string) =>
+    request<{ ok: boolean }>(
+      `/api/v1/projects/${projectKey}/runners/${encodeURIComponent(runnerKey)}`,
+      { method: 'DELETE' },
+    ),
+  triggerRunner: (projectKey: string, input: TriggerRunnerInput) =>
+    request<RunnerExecutionDTO>(`/api/v1/projects/${projectKey}/runners/trigger`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  listRunnerExecutions: (projectKey: string, limit = 30) =>
+    request<{ items: RunnerExecutionDTO[] }>(
+      `/api/v1/projects/${projectKey}/runner-executions?limit=${limit}`,
+    ).then((r) => r.items),
+  getRunnerExecution: (executionId: number) =>
+    request<RunnerExecutionDTO>(`/api/v1/runner-executions/${executionId}`),
+  cancelRunnerExecution: (executionId: number) =>
+    request<RunnerExecutionDTO>(`/api/v1/runner-executions/${executionId}/cancel`, {
+      method: 'POST',
+    }),
 };

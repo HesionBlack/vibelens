@@ -439,6 +439,7 @@ export type IngestResultItem = z.input<typeof IngestResultItemSchema>;
 export const IngestRunInputSchema = z.object({
   projectKey: z.string().min(1),
   versionName: z.string().min(1),
+  environment: z.string().min(1).max(64).optional().default('local'),
   runType: RunTypeSchema.optional().default('full'),
   framework: z.string().optional().default('generic'),
   triggerSource: z.string().optional().default('cli'),
@@ -592,6 +593,7 @@ export interface TestRunDTO {
   projectId: number;
   releaseVersionId: number;
   versionName: string;
+  environment: string;
   roundNo: number;
   runType: RunType;
   gitBranch: string;
@@ -1340,4 +1342,239 @@ export interface DecisionDetailDTO {
   stepEvidences: LifecycleStepEvidenceDTO[];
   linkedCases: LinkedCaseEvidenceDTO[];
   versionScreenshotCases: LinkedCaseEvidenceDTO[];
+}
+
+// ==================== MULTI-ENVIRONMENT & LOCAL RUNNER / SCHEDULER ====================
+
+export const EnvironmentColorSchema = z.enum(['emerald', 'sky', 'amber', 'rose', 'violet']);
+export type EnvironmentColor = z.infer<typeof EnvironmentColorSchema>;
+
+export const UpsertEnvironmentInputSchema = z.object({
+  envKey: z
+    .string()
+    .min(1)
+    .max(40)
+    .regex(/^[a-z0-9][a-z0-9-_]*$/, '环境标识仅支持小写字母、数字、连字符和下划线'),
+  label: z.string().min(1).max(60),
+  baseUrl: z.string().max(300).optional().default(''),
+  color: EnvironmentColorSchema.optional().default('sky'),
+  envVars: z.record(z.string()).optional().default({}),
+  description: z.string().max(500).optional().default(''),
+  isDefault: z.boolean().optional().default(false),
+  sortOrder: z.number().int().optional().default(10),
+});
+export type UpsertEnvironmentInput = z.input<typeof UpsertEnvironmentInputSchema>;
+
+export interface ProjectEnvironmentDTO {
+  id: number;
+  projectId: number;
+  envKey: string;
+  label: string;
+  baseUrl: string;
+  color: EnvironmentColor;
+  envVars: Record<string, string>;
+  description: string;
+  isDefault: boolean;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EnvironmentHealthDTO {
+  envKey: string;
+  label: string;
+  color: EnvironmentColor;
+  baseUrl: string;
+  runCount: number;
+  latestRunId: number | null;
+  latestRunAt: string | null;
+  passRate: number;
+  passed: number;
+  failed: number;
+  flaky: number;
+  total: number;
+}
+
+export const DEFAULT_ENVIRONMENTS: Array<
+  Pick<
+    ProjectEnvironmentDTO,
+    'envKey' | 'label' | 'baseUrl' | 'color' | 'description' | 'isDefault' | 'sortOrder'
+  >
+> = [
+  {
+    envKey: 'local',
+    label: '本地开发 (Local)',
+    baseUrl: 'http://127.0.0.1:5173',
+    color: 'emerald',
+    description: '开发者本机启动与单测/E2E 即时验证环境',
+    isDefault: true,
+    sortOrder: 0,
+  },
+  {
+    envKey: 'dev',
+    label: '联调环境 (Dev)',
+    baseUrl: '',
+    color: 'sky',
+    description: '团队共享联调与特性分支集成环境',
+    isDefault: false,
+    sortOrder: 1,
+  },
+  {
+    envKey: 'staging',
+    label: '预发环境 (Staging)',
+    baseUrl: '',
+    color: 'amber',
+    description: '仿真上线前的准生产验收与回归环境',
+    isDefault: false,
+    sortOrder: 2,
+  },
+  {
+    envKey: 'prod',
+    label: '生产巡检 (Prod)',
+    baseUrl: '',
+    color: 'rose',
+    description: '线上只读冒烟与核心链路巡检环境',
+    isDefault: false,
+    sortOrder: 3,
+  },
+];
+
+export const RunnerFrameworkSchema = z.enum(['auto', 'playwright', 'vitest', 'junit', 'generic']);
+export type RunnerFramework = z.infer<typeof RunnerFrameworkSchema>;
+
+export const RunnerExecutionStatusSchema = z.enum(['running', 'completed', 'failed', 'canceled']);
+export type RunnerExecutionStatus = z.infer<typeof RunnerExecutionStatusSchema>;
+
+export const SCHEDULE_PRESETS = [
+  { spec: '', label: '仅手动触发（关闭定时）' },
+  { spec: 'every:15m', label: '每 15 分钟自动回归' },
+  { spec: 'every:30m', label: '每 30 分钟自动回归' },
+  { spec: 'every:1h', label: '每 1 小时自动回归' },
+  { spec: 'every:6h', label: '每 6 小时自动回归' },
+  { spec: 'every:12h', label: '每 12 小时自动回归' },
+  { spec: 'daily:02:00', label: '每天凌晨 02:00 定时回归' },
+  { spec: 'daily:09:00', label: '每天上午 09:00 定时回归' },
+  { spec: 'daily:22:00', label: '每天晚间 22:00 定时回归' },
+] as const;
+
+export function computeNextScheduleRunAt(
+  spec: string,
+  from: Date = new Date(),
+): string | null {
+  const trimmed = spec.trim();
+  if (!trimmed) return null;
+
+  const everyMatch = /^every:(\d+)(m|h)$/i.exec(trimmed);
+  if (everyMatch) {
+    const val = Math.max(1, Number(everyMatch[1]));
+    const unit = everyMatch[2].toLowerCase();
+    const deltaMs = unit === 'h' ? val * 3600_000 : val * 60_000;
+    return new Date(from.getTime() + deltaMs).toISOString();
+  }
+
+  const dailyMatch = /^daily:(\d{1,2}):(\d{2})$/i.exec(trimmed);
+  if (dailyMatch) {
+    const hh = Math.min(23, Math.max(0, Number(dailyMatch[1])));
+    const mm = Math.min(59, Math.max(0, Number(dailyMatch[2])));
+    const next = new Date(from.getTime());
+    next.setHours(hh, mm, 0, 0);
+    if (next.getTime() <= from.getTime()) {
+      next.setDate(next.getDate() + 1);
+    }
+    return next.toISOString();
+  }
+
+  return null;
+}
+
+export const UpsertRunnerProfileInputSchema = z.object({
+  runnerKey: z
+    .string()
+    .min(1)
+    .max(64)
+    .regex(/^[a-z0-9][a-z0-9-_]*$/, '执行器标识仅支持小写字母、数字、连字符和下划线'),
+  name: z.string().min(1).max(120),
+  command: z.string().min(1).max(1000),
+  rerunCommand: z.string().max(1000).optional().default(''),
+  cwd: z.string().max(400).optional().default(''),
+  framework: RunnerFrameworkSchema.optional().default('auto'),
+  reportPath: z.string().max(400).optional().default(''),
+  defaultEnv: z.string().min(1).max(40).optional().default('local'),
+  defaultRunType: RunTypeSchema.optional().default('full'),
+  timeoutSec: z.number().int().min(10).max(3600).optional().default(300),
+  scheduleEnabled: z.boolean().optional().default(false),
+  scheduleSpec: z.string().max(64).optional().default(''),
+});
+export type UpsertRunnerProfileInput = z.input<typeof UpsertRunnerProfileInputSchema>;
+
+export interface TestRunnerProfileDTO {
+  id: number;
+  projectId: number;
+  runnerKey: string;
+  name: string;
+  command: string;
+  rerunCommand: string;
+  cwd: string;
+  framework: RunnerFramework;
+  reportPath: string;
+  defaultEnv: string;
+  defaultRunType: RunType;
+  timeoutSec: number;
+  scheduleEnabled: boolean;
+  scheduleSpec: string;
+  lastTriggeredAt: string | null;
+  nextRunAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export const TriggerRunnerInputSchema = z.object({
+  runnerKey: z.string().min(1).max(64).optional(),
+  command: z.string().min(1).max(1000).optional(),
+  cwd: z.string().max(400).optional(),
+  framework: RunnerFrameworkSchema.optional(),
+  reportPath: z.string().max(400).optional(),
+  versionName: z.string().max(64).optional(),
+  environment: z.string().min(1).max(40).optional(),
+  runType: RunTypeSchema.optional(),
+  triggerSource: z.enum(['ui', 'schedule', 'cli', 'rerun_failed']).optional().default('ui'),
+  failedCaseKeys: z.array(z.string()).optional().default([]),
+  failedTitles: z.array(z.string()).optional().default([]),
+  failedFiles: z.array(z.string()).optional().default([]),
+});
+export type TriggerRunnerInput = z.input<typeof TriggerRunnerInputSchema>;
+
+export interface RunnerExecutionDTO {
+  id: number;
+  projectId: number;
+  releaseVersionId: number | null;
+  versionName: string;
+  runnerId: number | null;
+  runnerKey: string;
+  runnerName: string;
+  environment: string;
+  runType: RunType;
+  triggerSource: string;
+  command: string;
+  cwd: string;
+  status: RunnerExecutionStatus;
+  exitCode: number | null;
+  ingestedRunId: number | null;
+  ingestedCount: number;
+  logText: string;
+  errorMessage: string;
+  startedAt: string;
+  finishedAt: string | null;
+  durationMs: number;
+}
+
+export interface DetectedRunnerSuggestionDTO {
+  runnerKey: string;
+  name: string;
+  command: string;
+  rerunCommand: string;
+  cwd?: string;
+  framework: RunnerFramework;
+  reportPath: string;
+  description: string;
 }

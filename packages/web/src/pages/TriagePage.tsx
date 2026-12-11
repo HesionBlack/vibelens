@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Bot,
   Check,
   Copy,
   GitCommitHorizontal,
+  Play,
   ShieldAlert,
   Sparkles,
   Terminal,
@@ -38,6 +39,7 @@ const CATEGORY_LABEL: Record<string, string> = {
 
 export function TriagePage() {
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const { projectKey, versionName } = useWorkspace();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -59,6 +61,35 @@ export function TriagePage() {
     queryKey: ['fix-attempts', projectKey, versionName],
     queryFn: () => api.listFixAttempts(projectKey, versionName),
     enabled: Boolean(projectKey && versionName),
+  });
+
+  const { data: runners = [] } = useQuery({
+    queryKey: ['runners', projectKey],
+    queryFn: () => api.listRunners(projectKey),
+    enabled: Boolean(projectKey),
+  });
+
+  const rerunMutation = useMutation({
+    mutationFn: () => {
+      const targetRunner = runners[0];
+      const cases = activeCluster?.affectedCases ?? [];
+      const files = cases
+        .map((c) => c.automationRef.split('::')[0])
+        .filter((f) => Boolean(f) && /\.[a-z]+$/i.test(f));
+      return api.triggerRunner(projectKey, {
+        runnerKey: targetRunner.runnerKey,
+        versionName,
+        environment: targetRunner.defaultEnv || 'local',
+        runType: 'partial',
+        triggerSource: 'rerun_failed',
+        failedCaseKeys: cases.map((c) => c.caseKey),
+        failedTitles: cases.map((c) => c.title),
+        failedFiles: files,
+      });
+    },
+    onSuccess: (exec) => {
+      navigate(`/runs?execId=${exec.id}`);
+    },
   });
 
   useEffect(() => {
@@ -184,7 +215,18 @@ export function TriagePage() {
                         <CardTitle>AI Fix Packet ({activeCluster.errorSignature})</CardTitle>
                         <TriageBadge status={activeCluster.triageStatus} />
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {runners.length > 0 && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={rerunMutation.isPending}
+                            onClick={() => rerunMutation.mutate()}
+                          >
+                            <Play className="size-3.5" />
+                            {rerunMutation.isPending ? '触发中...' : '一键重跑失败用例'}
+                          </Button>
+                        )}
                         <Button
                           size="sm"
                           variant="outline"

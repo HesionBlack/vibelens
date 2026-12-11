@@ -657,6 +657,7 @@ program
   .requiredOption('--report <file>', '测试报告文件路径')
   .option('--version <versionName>', '目标迭代版本号')
   .option('--partial', '标记为修复后的局部重跑（Partial Run）', false)
+  .option('--env <environment>', '目标测试环境标识（local | dev | staging | prod）', 'local')
   .option('--branch <gitBranch>', 'Git 分支')
   .option('--commit <gitCommit>', 'Git Commit SHA')
   .option('--trigger <source>', '触发来源', 'cli')
@@ -666,6 +667,7 @@ program
       framework: SupportedFramework;
       report: string;
       version?: string;
+      env: string;
       partial: boolean;
       branch?: string;
       commit?: string;
@@ -686,6 +688,7 @@ program
       const run = await ctx.client.post<TestRunDTO>('/api/v1/runs/ingest', {
         projectKey: key,
         versionName,
+        environment: opts.env || 'local',
         runType: opts.partial ? 'partial' : 'full',
         framework: opts.framework,
         triggerSource: opts.trigger,
@@ -697,7 +700,7 @@ program
       outputData(run, opts.json, () => {
         console.log(
           pc.green(
-            `✓ 上报成功: ${key}@${versionName} Round #${run.roundNo} (${run.runType})`,
+            `✓ 上报成功: ${key}@${versionName} [${run.environment}] Round #${run.roundNo} (${run.runType})`,
           ),
         );
         console.log(
@@ -1519,6 +1522,130 @@ program
       process.exit(0);
     });
   });
+
+// ==================== env & runner ====================
+const envCmd = program
+  .command('env')
+  .description('多环境管理（Local / Dev / Staging / Prod 与多环境健康查询）');
+
+envCmd
+  .command('list')
+  .option('--json', 'JSON 输出', false)
+  .action(async (opts: { json: boolean }) => {
+    const ctx = getCtx();
+    const key = requireProjectKey(ctx.projectKey);
+    const data = await ctx.client.get<{
+      items: Array<{ envKey: string; label: string; baseUrl: string; isDefault: boolean }>;
+    }>(`/api/v1/projects/${key}/environments`);
+    outputData(data, opts.json, () => {
+      for (const e of data.items) {
+        console.log(
+          `${pc.cyan(e.envKey.padEnd(10))} ${pc.bold(e.label)}${e.isDefault ? pc.green(' [默认]') : ''} — ${pc.dim(e.baseUrl || '未配 Base URL')}`,
+        );
+      }
+    });
+  });
+
+envCmd
+  .command('upsert <envKey>')
+  .requiredOption('--label <label>', '展示名称')
+  .option('--url <baseUrl>', '环境 Base URL', '')
+  .option('--color <color>', 'emerald | sky | amber | rose | violet', 'sky')
+  .option('--desc <description>', '环境说明', '')
+  .option('--default', '设为默认环境', false)
+  .option('--json', 'JSON 输出', false)
+  .action(
+    async (
+      envKey: string,
+      opts: { label: string; url: string; color: string; desc: string; default: boolean; json: boolean },
+    ) => {
+      const ctx = getCtx();
+      const key = requireProjectKey(ctx.projectKey);
+      const res = await ctx.client.post(`/api/v1/projects/${key}/environments`, {
+        envKey,
+        label: opts.label,
+        baseUrl: opts.url,
+        color: opts.color,
+        description: opts.desc,
+        isDefault: opts.default,
+      });
+      outputData(res, opts.json, () => {
+        console.log(pc.green(`✓ 已保存环境 ${envKey} (${opts.label})`));
+      });
+    },
+  );
+
+const runnerCmd = program
+  .command('runner')
+  .description('本地测试执行器与定时回归管理');
+
+runnerCmd
+  .command('list')
+  .option('--json', 'JSON 输出', false)
+  .action(async (opts: { json: boolean }) => {
+    const ctx = getCtx();
+    const key = requireProjectKey(ctx.projectKey);
+    const data = await ctx.client.get<{
+      items: Array<{
+        runnerKey: string;
+        name: string;
+        command: string;
+        defaultEnv: string;
+        scheduleEnabled: boolean;
+        scheduleSpec: string;
+      }>;
+    }>(`/api/v1/projects/${key}/runners`);
+    outputData(data, opts.json, () => {
+      if (data.items.length === 0) {
+        console.log(pc.dim('当前项目尚未配置本地执行器。'));
+        return;
+      }
+      for (const r of data.items) {
+        const sched = r.scheduleEnabled ? pc.green(`[定时 ${r.scheduleSpec}]`) : pc.dim('[手动]');
+        console.log(
+          `${pc.cyan(r.runnerKey.padEnd(16))} ${pc.bold(r.name)} (${r.defaultEnv}) ${sched}\n  $ ${r.command}`,
+        );
+      }
+    });
+  });
+
+runnerCmd
+  .command('run <runnerKey>')
+  .description('立即在本地服务端触发指定执行器并自动采集报告入库')
+  .option('--version <versionName>', '目标版本号')
+  .option('--env <envKey>', '目标执行环境（默认使用执行器默认环境）')
+  .option('--partial', '以 Partial Run 局部增量模式上报', false)
+  .option('--json', 'JSON 输出', false)
+  .action(
+    async (
+      runnerKey: string,
+      opts: { version?: string; env?: string; partial: boolean; json: boolean },
+    ) => {
+      const ctx = getCtx();
+      const key = requireProjectKey(ctx.projectKey);
+      const res = await ctx.client.post<{
+        id: number;
+        runnerName: string;
+        environment: string;
+        versionName: string;
+        status: string;
+      }>(`/api/v1/projects/${key}/runners/trigger`, {
+        runnerKey,
+        versionName: opts.version || ctx.defaultVersion,
+        environment: opts.env,
+        runType: opts.partial ? 'partial' : undefined,
+        triggerSource: 'cli',
+      });
+      outputData(res, opts.json, () => {
+        console.log(
+          pc.green(
+            `✓ 已触发本地执行器 ${res.runnerName} [${res.environment}] -> Execution #${res.id}`,
+          ),
+        );
+        console.log(`  实时日志终端: ${ctx.serverUrl}/runs?execId=${res.id}`);
+      });
+    },
+  );
 
 // ==================== skill & prompt ====================
 const skillCmd = program.command('skill').description('安装面向本地 AI 编程工具的 VibeLens Skill');

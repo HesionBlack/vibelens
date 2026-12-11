@@ -8,7 +8,10 @@ export interface SseEvent {
     | 'case:changed'
     | 'run:ingested'
     | 'triage:updated'
-    | 'fix:recorded';
+    | 'fix:recorded'
+    | 'environment:changed'
+    | 'runner:updated'
+    | 'runner:log';
   projectKey?: string;
   versionName?: string;
   payload?: Record<string, unknown>;

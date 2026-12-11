@@ -29,6 +29,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Switch } from '@/components/ui/switch';
 import { DeleteVersionDialog, ManageVersionsDialog } from '@/components/biz/VersionDialogs';
+import { EnvironmentManagerCard } from '@/components/biz/EnvironmentManagerCard';
 import { Separator } from '@/components/ui/separator';
 import {
   Dialog,
@@ -641,6 +642,9 @@ export function SettingsPage() {
           </div>
         </CardContent>
       </Card>
+
+      {/* Card 2.5: Multi-Environment Management */}
+      <EnvironmentManagerCard projectKey={projectKey} />
 
       {/* Card 3: Quality Gate Rules */}
       <Card>

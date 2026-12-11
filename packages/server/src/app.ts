@@ -12,6 +12,7 @@ import { SseBus } from './events/sseBus.js';
 import { ArtifactStorage } from './storage/artifacts.js';
 import { PlatformService } from './services/platformService.js';
 import { LifecycleService } from './services/lifecycleService.js';
+import { RunnerService } from './services/runnerService.js';
 import { registerApiRoutes } from './routes/api.js';
 import { seedDemoProject } from './seed/seedDemo.js';
 
@@ -31,6 +32,8 @@ export async function createApp(options: CreateServerOptions = {}) {
   const sse = new SseBus();
   const service = new PlatformService(db, storage, sse);
   const lifecycle = new LifecycleService(db, service, storage, sse);
+  const runner = new RunnerService(db, service, lifecycle, sse);
+  runner.startScheduler();
 
   if (options.autoSeedIfEmpty !== false && service.listProjects().length === 0) {
     seedDemoProject(service, false);
@@ -68,7 +71,7 @@ export async function createApp(options: CreateServerOptions = {}) {
     });
   });
 
-  registerApiRoutes(app, service, lifecycle, sse, config);
+  registerApiRoutes(app, service, lifecycle, runner, sse, config);
 
   // Serve built Web UI from single port when available
   const webDistPath = path.resolve(__dirname, '../../web/dist');
@@ -88,9 +91,10 @@ export async function createApp(options: CreateServerOptions = {}) {
   }
 
   app.addHook('onClose', async () => {
+    runner.stopScheduler();
     sse.close();
     db.close();
   });
 
-  return { app, config, service, lifecycle, db, sse };
+  return { app, config, service, lifecycle, runner, db, sse };
 }

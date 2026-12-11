@@ -10,6 +10,7 @@ import {
   compareSemver,
   computeErrorSignature,
   condenseStackTrace,
+  DEFAULT_ENVIRONMENTS,
   diffCaseVersions,
   MethodologyPolicySchema,
   QualityGateRulesSchema,
@@ -26,6 +27,8 @@ import {
   type CreateVersionInput,
   type DesignMethod,
   type DiffEntryDTO,
+  type EnvironmentColor,
+  type EnvironmentHealthDTO,
   type EvidenceArtifactDTO,
   type FailureClusterDTO,
   type FeatureDTO,
@@ -41,6 +44,7 @@ import {
   type PrereleaseTag,
   type Priority,
   type ProjectDTO,
+  type ProjectEnvironmentDTO,
   type QualityFlag,
   type QualityGateResultDTO,
   type QualityGateRules,
@@ -60,6 +64,7 @@ import {
   type TriageStatus,
   type TriageUpdateInput,
   type UpdateVersionInput,
+  type UpsertEnvironmentInput,
   type UpsertFeatureInput,
   type UpsertTestCaseInput,
   type VersionEffectiveStats,
@@ -1478,10 +1483,229 @@ export class PlatformService {
     this.sse.publish({ type: 'case:changed', projectKey, versionName });
   }
 
+  // ==================== MULTI-ENVIRONMENT MANAGEMENT ====================
+
+  ensureDefaultEnvironments(projectId: number): void {
+    const countRow = this.db
+      .prepare('SELECT COUNT(*) AS cnt FROM project_environments WHERE project_id = ?')
+      .get(projectId) as Row;
+    if (Number(countRow.cnt ?? 0) > 0) return;
+
+    const ts = nowIso();
+    const stmt = this.db.prepare(
+      `INSERT OR IGNORE INTO project_environments (
+        project_id, env_key, label, base_url, color, env_vars_json, description,
+        is_default, sort_order, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, '{}', ?, ?, ?, ?, ?)`,
+    );
+    for (const def of DEFAULT_ENVIRONMENTS) {
+      stmt.run(
+        projectId,
+        def.envKey,
+        def.label,
+        def.baseUrl,
+        def.color,
+        def.description,
+        def.isDefault ? 1 : 0,
+        def.sortOrder,
+        ts,
+        ts,
+      );
+    }
+  }
+
+  listEnvironments(projectKey: string): ProjectEnvironmentDTO[] {
+    const project = this.getProjectByKey(projectKey);
+    this.ensureDefaultEnvironments(project.id);
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM project_environments
+         WHERE project_id = ?
+         ORDER BY sort_order ASC, id ASC`,
+      )
+      .all(project.id) as Row[];
+
+    return rows.map((r) => ({
+      id: Number(r.id),
+      projectId: Number(r.project_id),
+      envKey: String(r.env_key),
+      label: String(r.label),
+      baseUrl: String(r.base_url ?? ''),
+      color: String(r.color ?? 'sky') as EnvironmentColor,
+      envVars: safeJsonParse<Record<string, string>>(r.env_vars_json, {}),
+      description: String(r.description ?? ''),
+      isDefault: Boolean(r.is_default),
+      sortOrder: Number(r.sort_order ?? 10),
+      createdAt: String(r.created_at),
+      updatedAt: String(r.updated_at),
+    }));
+  }
+
+  upsertEnvironment(projectKey: string, input: UpsertEnvironmentInput): ProjectEnvironmentDTO {
+    const project = this.getProjectByKey(projectKey);
+    this.ensureDefaultEnvironments(project.id);
+    const ts = nowIso();
+
+    if (input.isDefault) {
+      this.db
+        .prepare('UPDATE project_environments SET is_default = 0 WHERE project_id = ?')
+        .run(project.id);
+    }
+
+    const existing = this.db
+      .prepare('SELECT id FROM project_environments WHERE project_id = ? AND env_key = ?')
+      .get(project.id, input.envKey) as Row | undefined;
+
+    if (existing) {
+      this.db
+        .prepare(
+          `UPDATE project_environments
+           SET label = ?, base_url = ?, color = ?, env_vars_json = ?, description = ?,
+               is_default = ?, sort_order = ?, updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(
+          input.label,
+          input.baseUrl ?? '',
+          input.color ?? 'sky',
+          JSON.stringify(input.envVars ?? {}),
+          input.description ?? '',
+          input.isDefault ? 1 : 0,
+          input.sortOrder ?? 10,
+          ts,
+          Number(existing.id),
+        );
+    } else {
+      this.db
+        .prepare(
+          `INSERT INTO project_environments (
+            project_id, env_key, label, base_url, color, env_vars_json, description,
+            is_default, sort_order, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          project.id,
+          input.envKey,
+          input.label,
+          input.baseUrl ?? '',
+          input.color ?? 'sky',
+          JSON.stringify(input.envVars ?? {}),
+          input.description ?? '',
+          input.isDefault ? 1 : 0,
+          input.sortOrder ?? 10,
+          ts,
+          ts,
+        );
+    }
+
+    this.sse.publish({ type: 'environment:changed', projectKey });
+    return this.listEnvironments(projectKey).find((e) => e.envKey === input.envKey)!;
+  }
+
+  deleteEnvironment(projectKey: string, envKey: string): void {
+    const project = this.getProjectByKey(projectKey);
+    const row = this.db
+      .prepare('SELECT id, is_default FROM project_environments WHERE project_id = ? AND env_key = ?')
+      .get(project.id, envKey) as Row | undefined;
+    if (!row) {
+      throw Object.assign(new Error(`Environment not found: ${envKey}`), { statusCode: 404 });
+    }
+    if (envKey === 'local' || Boolean(row.is_default)) {
+      throw Object.assign(new Error('不能删除默认环境（local），请先切换默认环境后再删除'), {
+        statusCode: 400,
+      });
+    }
+    this.db.prepare('DELETE FROM project_environments WHERE id = ?').run(Number(row.id));
+    this.sse.publish({ type: 'environment:changed', projectKey });
+  }
+
+  getEnvironmentHealth(projectKey: string, versionName: string): EnvironmentHealthDTO[] {
+    const envs = this.listEnvironments(projectKey);
+    const allRuns = this.listRuns(projectKey, versionName);
+
+    // Also surface any ad-hoc env key that has runs even if not registered yet
+    const knownKeys = new Set(envs.map((e) => e.envKey));
+    const extraEnvs: Array<{ envKey: string; label: string; color: EnvironmentColor; baseUrl: string }> = [];
+    for (const run of allRuns) {
+      if (!knownKeys.has(run.environment)) {
+        knownKeys.add(run.environment);
+        extraEnvs.push({
+          envKey: run.environment,
+          label: run.environment,
+          color: 'violet',
+          baseUrl: '',
+        });
+      }
+    }
+
+    const targets = [
+      ...envs.map((e) => ({
+        envKey: e.envKey,
+        label: e.label,
+        color: e.color,
+        baseUrl: e.baseUrl,
+      })),
+      ...extraEnvs,
+    ];
+
+    const project = this.getProjectByKey(projectKey);
+    const versionRow = this.getVersionByName(project.id, versionName);
+    const versionId = Number(versionRow.id);
+
+    return targets.map((env) => {
+      const envRuns = allRuns.filter((r) => r.environment === env.envKey);
+      const latest = envRuns[0] ?? null;
+      if (envRuns.length === 0) {
+        return {
+          envKey: env.envKey,
+          label: env.label,
+          color: env.color,
+          baseUrl: env.baseUrl,
+          runCount: 0,
+          latestRunId: null,
+          latestRunAt: null,
+          passRate: 0,
+          passed: 0,
+          failed: 0,
+          flaky: 0,
+          total: 0,
+        };
+      }
+      const effRows = this.getEffectiveResultsRows(versionId, env.envKey);
+      let passed = 0;
+      let failed = 0;
+      let flaky = 0;
+      let skipped = 0;
+      for (const r of effRows) {
+        const st = String(r.status);
+        if (st === 'passed') passed += 1;
+        else if (st === 'failed' || st === 'blocked') failed += 1;
+        else if (st === 'flaky') flaky += 1;
+        else if (st === 'skipped') skipped += 1;
+      }
+      const denom = Math.max(effRows.length - skipped, 0);
+      return {
+        envKey: env.envKey,
+        label: env.label,
+        color: env.color,
+        baseUrl: env.baseUrl,
+        runCount: envRuns.length,
+        latestRunId: latest?.id ?? null,
+        latestRunAt: latest?.startedAt ?? null,
+        passRate: denom > 0 ? Number(((passed / denom) * 100).toFixed(1)) : 0,
+        passed,
+        failed,
+        flaky,
+        total: effRows.length,
+      };
+    });
+  }
+
   // ==================== TEST RUNS & INGESTION ====================
 
   ingestRun(input: IngestRunInput): TestRunDTO {
     const project = this.getProjectByKey(input.projectKey);
+    const environment = (input.environment || 'local').trim().toLowerCase() || 'local';
     let versionRow = this.db
       .prepare('SELECT * FROM release_versions WHERE project_id = ? AND version_name = ?')
       .get(project.id, input.versionName) as Row | undefined;
@@ -1522,13 +1746,14 @@ export class PlatformService {
       const runIns = this.db
         .prepare(
           `INSERT INTO test_runs (
-            project_id, release_version_id, round_no, run_type, git_branch, git_commit,
+            project_id, release_version_id, environment, round_no, run_type, git_branch, git_commit,
             trigger_source, framework, status, summary_json, started_at, finished_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'completed', '{}', ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'completed', '{}', ?, ?)`,
         )
         .run(
           project.id,
           versionId,
+          environment,
           roundNo,
           input.runType ?? 'full',
           input.gitBranch || String(versionRow.git_branch || project.defaultBranch),
@@ -1810,27 +2035,27 @@ export class PlatformService {
     return { caseId, caseVersionId };
   }
 
-  listRuns(projectKey: string, versionName?: string): TestRunDTO[] {
+  listRuns(projectKey: string, versionName?: string, environment?: string): TestRunDTO[] {
     const project = this.getProjectByKey(projectKey);
-    const rows = versionName
-      ? (this.db
-          .prepare(
-            `SELECT r.*, rv.version_name
-             FROM test_runs r
-             JOIN release_versions rv ON rv.id = r.release_version_id
-             WHERE r.project_id = ? AND rv.version_name = ?
-             ORDER BY r.started_at DESC, r.id DESC`,
-          )
-          .all(project.id, versionName) as Row[])
-      : (this.db
-          .prepare(
-            `SELECT r.*, rv.version_name
-             FROM test_runs r
-             JOIN release_versions rv ON rv.id = r.release_version_id
-             WHERE r.project_id = ?
-             ORDER BY r.started_at DESC, r.id DESC`,
-          )
-          .all(project.id) as Row[]);
+    const conditions = ['r.project_id = ?'];
+    const params: Array<string | number> = [project.id];
+    if (versionName) {
+      conditions.push('rv.version_name = ?');
+      params.push(versionName);
+    }
+    if (environment && environment !== 'all') {
+      conditions.push('r.environment = ?');
+      params.push(environment);
+    }
+    const rows = this.db
+      .prepare(
+        `SELECT r.*, rv.version_name
+         FROM test_runs r
+         JOIN release_versions rv ON rv.id = r.release_version_id
+         WHERE ${conditions.join(' AND ')}
+         ORDER BY r.started_at DESC, r.id DESC`,
+      )
+      .all(...params) as Row[];
     return rows.map(this.mapRun);
   }
 
@@ -2051,25 +2276,31 @@ export class PlatformService {
 
   // ==================== EFFECTIVE STATS, MATRIX, DASHBOARD & TIMELINE ====================
 
-  private getEffectiveResultsRows(versionId: number): Row[] {
+  private getEffectiveResultsRows(versionId: number, environment?: string): Row[] {
+    const hasEnv = Boolean(environment && environment !== 'all');
     return this.db
       .prepare(
         `WITH ranked AS (
           SELECT
             tr.*,
             r.round_no,
+            r.environment,
             r.started_at AS run_started_at,
             ROW_NUMBER() OVER (PARTITION BY tr.case_id ORDER BY r.started_at DESC, tr.id DESC) AS rn
           FROM test_results tr
           JOIN test_runs r ON r.id = tr.run_id
-          WHERE r.release_version_id = ?
+          WHERE r.release_version_id = ?${hasEnv ? ' AND r.environment = ?' : ''}
         )
         SELECT * FROM ranked WHERE rn = 1`,
       )
-      .all(versionId) as Row[];
+      .all(...(hasEnv ? [versionId, environment!] : [versionId])) as Row[];
   }
 
-  getVersionEffectiveStats(projectId: number, versionId: number): VersionEffectiveStats {
+  getVersionEffectiveStats(
+    projectId: number,
+    versionId: number,
+    environment?: string,
+  ): VersionEffectiveStats {
     const planRows = this.db
       .prepare(
         `SELECT vcp.case_id, vcp.scope_role, tc.priority, tc.is_stale
@@ -2079,7 +2310,8 @@ export class PlatformService {
       )
       .all(versionId) as Row[];
 
-    const effRows = this.getEffectiveResultsRows(versionId);
+    const hasEnv = Boolean(environment && environment !== 'all');
+    const effRows = this.getEffectiveResultsRows(versionId, environment);
     const effMap = new Map(effRows.map((r) => [Number(r.case_id), String(r.status) as ResultStatus]));
 
     let plannedTotal = 0;
@@ -2122,9 +2354,17 @@ export class PlatformService {
       }
     }
 
-    const runCountRow = this.db
-      .prepare('SELECT COUNT(*) AS cnt FROM test_runs WHERE project_id = ? AND release_version_id = ?')
-      .get(projectId, versionId) as Row;
+    const runCountRow = hasEnv
+      ? (this.db
+          .prepare(
+            'SELECT COUNT(*) AS cnt FROM test_runs WHERE project_id = ? AND release_version_id = ? AND environment = ?',
+          )
+          .get(projectId, versionId, environment!) as Row)
+      : (this.db
+          .prepare(
+            'SELECT COUNT(*) AS cnt FROM test_runs WHERE project_id = ? AND release_version_id = ?',
+          )
+          .get(projectId, versionId) as Row);
 
     const executedTotal = plannedTotal - untested;
     const denominator = Math.max(executedTotal - skipped, 0);
@@ -2349,17 +2589,19 @@ export class PlatformService {
     return events.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
   }
 
-  getDashboard(projectKey: string, versionName: string) {
+  getDashboard(projectKey: string, versionName: string, environment?: string) {
     const project = this.getProjectByKey(projectKey);
     const versionRow = this.getVersionByName(project.id, versionName);
     const versionId = Number(versionRow.id);
+    const envFilter = environment && environment !== 'all' ? environment : undefined;
 
-    const stats = this.getVersionEffectiveStats(project.id, versionId);
-    const runs = this.listRuns(projectKey, versionName);
-    const allRuns = this.listRuns(projectKey).slice(0, 12).reverse();
-    const clusters = this.listFailureClusters(projectKey, versionName);
+    const stats = this.getVersionEffectiveStats(project.id, versionId, envFilter);
+    const runs = this.listRuns(projectKey, versionName, envFilter);
+    const allRuns = this.listRuns(projectKey, undefined, envFilter).slice(0, 12).reverse();
+    const clusters = this.listFailureClusters(projectKey, versionName, envFilter);
     const gate = this.evaluateQualityGate(projectKey, versionName);
     const fixAttempts = this.listFixAttempts(projectKey, versionName);
+    const environmentHealth = this.getEnvironmentHealth(projectKey, versionName);
 
     const categoryCounts: Record<string, number> = {
       code_bug: 0,
@@ -2375,14 +2617,17 @@ export class PlatformService {
     return {
       project,
       versionName,
+      environment: envFilter ?? 'all',
       versionStatus: String(versionRow.status) as VersionStatus,
       stats,
       gate,
+      environmentHealth,
       recentRuns: runs.slice(0, 8),
       trendRuns: allRuns.map((r) => ({
         runId: r.id,
         label: `${r.versionName} #${r.roundNo}`,
         versionName: r.versionName,
+        environment: r.environment,
         passRate: r.summary.passRate,
         passed: r.summary.passed,
         failed: r.summary.failed,
@@ -2397,10 +2642,15 @@ export class PlatformService {
 
   // ==================== AI TRIAGE, CLUSTERING & FIX PACKET ====================
 
-  listFailureClusters(projectKey: string, versionName: string): FailureClusterDTO[] {
+  listFailureClusters(
+    projectKey: string,
+    versionName: string,
+    environment?: string,
+  ): FailureClusterDTO[] {
     const project = this.getProjectByKey(projectKey);
     const version = this.getVersionByName(project.id, versionName);
     const versionId = Number(version.id);
+    const hasEnv = Boolean(environment && environment !== 'all');
 
     const effRows = this.db
       .prepare(
@@ -2408,11 +2658,12 @@ export class PlatformService {
           SELECT
             tr.*,
             r.round_no,
+            r.environment,
             r.started_at AS run_started_at,
             ROW_NUMBER() OVER (PARTITION BY tr.case_id ORDER BY r.started_at DESC, tr.id DESC) AS rn
           FROM test_results tr
           JOIN test_runs r ON r.id = tr.run_id
-          WHERE r.release_version_id = ?
+          WHERE r.release_version_id = ?${hasEnv ? ' AND r.environment = ?' : ''}
         )
         SELECT ranked.*, tc.case_key, tc.priority, tc.automation_ref,
                tcv.title, tcv.version_no AS case_version_no
@@ -2425,7 +2676,7 @@ export class PlatformService {
           AND ranked.status IN ('failed', 'flaky')
         ORDER BY ranked.run_started_at DESC`,
       )
-      .all(versionId, versionId) as Row[];
+      .all(...(hasEnv ? [versionId, environment!, versionId] : [versionId, versionId])) as Row[];
 
     const fixAttempts = this.listFixAttempts(projectKey, versionName);
     const clusterMap = new Map<string, FailureClusterDTO>();
@@ -2910,6 +3161,7 @@ export class PlatformService {
       projectId: Number(r.project_id),
       releaseVersionId: Number(r.release_version_id),
       versionName: String(r.version_name),
+      environment: String(r.environment || 'local'),
       roundNo: Number(r.round_no),
       runType: String(r.run_type) as TestRunDTO['runType'],
       gitBranch: String(r.git_branch ?? ''),
